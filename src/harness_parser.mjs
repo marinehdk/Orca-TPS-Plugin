@@ -1157,22 +1157,46 @@ export function reportDiscoveryError(error, onUnavailable) {
   if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') onUnavailable?.();
 }
 
-export async function configuredRoots(custom = {}, includeDefaults = true, onUnavailable) {
-  const defaults = defaultRoots(), roots = {};
+const MAX_ANTIGRAVITY_ROOTS = 200, MAX_ANTIGRAVITY_CANDIDATES = 2000;
+
+async function orcaAntigravityRoots(userData, onUnavailable) {
+  const sessions = path.join(userData, 'agy-sessions');
+  let entries;
+  try { entries = await readdir(sessions, { withFileTypes: true }); }
+  catch (error) { reportDiscoveryError(error, onUnavailable); return []; }
+  const roots = [];
+  for (const entry of entries.filter(entry => entry.isDirectory() && safeSegment(entry.name)).slice(0, MAX_ANTIGRAVITY_CANDIDATES)) {
+    const root = path.resolve(sessions, entry.name, 'brain');
+    const metadata = await info(root, onUnavailable);
+    if (metadata?.isDirectory()) roots.push({ root, mtimeMs: metadata.mtimeMs });
+  }
+  return roots.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, MAX_ANTIGRAVITY_ROOTS).map(item => item.root);
+}
+
+export async function configuredRoots(custom = {}, includeDefaults = true, onUnavailable, rootOptions = {}) {
+  const defaults = defaultRoots(rootOptions), roots = {};
   for (const provider of SESSION_HARNESSES) {
     const values = Array.isArray(custom[provider]) ? custom[provider] : [];
     roots[provider] = [...new Set([...(includeDefaults ? defaults.roots[provider] : []), ...values]
       .filter(value => typeof value === 'string' && value.trim())
       .map(value => path.resolve(value.replace(/^~(?=$|[\\/])/, homedir()))))];
   }
-  if (includeDefaults) for (const provider of ['codex', 'claude']) {
-    const accountsRoot = path.join(defaults.userData, provider === 'codex' ? 'codex-accounts' : 'claude-profiles');
+  if (includeDefaults) {
+    for (const provider of ['codex', 'claude']) {
+      const accountsRoot = path.join(defaults.userData, provider === 'codex' ? 'codex-accounts' : 'claude-profiles');
+      try {
+        const accounts = await readdir(accountsRoot, { withFileTypes: true });
+        for (const entry of accounts.slice(0, 100)) if (entry.isDirectory()) {
+          roots[provider].push(path.join(accountsRoot, entry.name, 'home', provider === 'codex' ? 'sessions' : 'projects'));
+        }
+      } catch (error) { reportDiscoveryError(error, onUnavailable); }
+    }
     try {
-      const accounts = await readdir(accountsRoot, { withFileTypes: true });
-      for (const entry of accounts.slice(0, 100)) if (entry.isDirectory()) {
-        roots[provider].push(path.join(accountsRoot, entry.name, 'home', provider === 'codex' ? 'sessions' : 'projects'));
-      }
-    } catch (error) { reportDiscoveryError(error, onUnavailable); }
+      roots.antigravity = [...new Set([...roots.antigravity,
+        ...await orcaAntigravityRoots(defaults.userData, onUnavailable)])];
+    } catch (error) {
+      reportDiscoveryError(error, onUnavailable);
+    }
   }
   return roots;
 }
@@ -1653,6 +1677,7 @@ async function antigravityUsageUnits(brainRoot, cutoffMs, onUnavailable) {
     if (!metadata?.isFile() || metadata.mtimeMs < cutoffMs) continue;
     units.push({
       key: identity(`antigravity|${transcript}`),
+      sessionId: entry.name,
       stamp: `${metadata.size}:${metadata.mtimeMs}:${await antigravityNativeStamp(transcript)}:v2`,
       bytes: metadata.size,
       mtimeMs: metadata.mtimeMs,
@@ -1704,8 +1729,18 @@ export async function discoverUsageUnits(cutoffMs, options = {}) {
     try { units.push(...await openCodeUsageUnits(root, cutoffMs, onUnavailable)); }
     catch { onUnavailable?.(); }
   }
-  for (const root of (enabled('antigravity') ? roots.antigravity : []).slice(0, 10)) {
-    units.push(...await antigravityUsageUnits(root, cutoffMs, onUnavailable));
+  if (enabled('antigravity')) {
+    const selected = new Map();
+    for (const root of (roots.antigravity ?? []).slice(0, MAX_ANTIGRAVITY_ROOTS)) {
+      for (const unit of await antigravityUsageUnits(root, cutoffMs, onUnavailable)) {
+        const previous = selected.get(unit.sessionId);
+        if (!previous && selected.size >= USAGE_MAX_UNITS) continue;
+        if (!previous || unit.bytes > previous.bytes || (unit.bytes === previous.bytes && unit.mtimeMs > previous.mtimeMs)) {
+          selected.set(unit.sessionId, unit);
+        }
+      }
+    }
+    units.push(...selected.values());
   }
   for (const source of enabled('hermes') ? await hermesSources(roots.hermes, cutoffMs, onUnavailable) : []) {
     units.push({
