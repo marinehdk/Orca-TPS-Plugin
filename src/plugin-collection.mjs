@@ -827,9 +827,13 @@ export async function createPluginCollection(orca, {
     const connection = peer && byDevice.get(peer.guid);
     const view = peer && db.view(peer.guid);
     if (!view) return { session: null, warnings: [sourceMessage(peer === local ? 'notice.channel-empty' : 'notice.remote-read-failed')] };
-    const sessions = target.sessions ?? [];
-    const signature = JSON.stringify([generation, db.dataVersion(), peer.guid, db.deviceVersion(peer.guid), target.worktreePath, sessions]);
-    let cached = channelCache.get(target.key);
+    const allSessions = target.sessions ?? [];
+    const selectedSession = target.selectedSession ?? (allSessions.length ? allSessions[0] : null);
+    const sessions = selectedSession?.provider && selectedSession?.sessionId ? [selectedSession] : [];
+    const sessionSig = sessions.map(({ provider, sessionId }) => [provider, sessionId]);
+    const cacheKey = JSON.stringify([target.key, selectedSession?.provider ?? null, selectedSession?.sessionId ?? null]);
+    const signature = JSON.stringify([generation, db.dataVersion(), peer.guid, db.deviceVersion(peer.guid), target.worktreePath, sessionSig]);
+    let cached = channelCache.get(cacheKey);
     const at = clock();
     // Session logs change with the device. Proxy timings can arrive independently,
     // so retry enrichment once per second even on a channel cache hit.
@@ -841,10 +845,10 @@ export async function createPluginCollection(orca, {
           ? connection.collector.request('enrich', { records, sessions })
           : Promise.resolve(records);
       cached = { signature, at, raw: records, records: enriched.catch(() => records) };
-      channelCache.set(target.key, cached);
+      channelCache.set(cacheKey, cached);
     }
     return { session: { id: 'channel:' + target.worktreeId, title: target.title, provider: 'channel', updatedAt: cached.at,
-      records: (await cached.records).map(({ cwd, project, sessionId, ...record }) => record) }, warnings: [] };
+      records: (await cached.records).map(({ cwd, project, sessionId, parentSessionId, ...record }) => record) }, warnings: [] };
   }
 
   try {

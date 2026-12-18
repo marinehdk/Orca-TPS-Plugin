@@ -96,7 +96,7 @@
   "heatmap-day-usage": "{0} · {1} · अनुरोध: {2}",
   "heatmap-day-empty": "{0} · कोई उपयोग दर्ज नहीं",
   "current-channel": "मौजूदा चैनल",
-  "channel-stats": "पिछले 100 अनुरोध",
+  "channel-stats": "वर्तमान",
   "clear-channel": "कोडिंग के एक काम में कितने टोकन खर्च होते हैं, यह जानने के लिए आँकड़े साफ़ करें।",
   "channel-reset": "रीसेट करें",
   "channel-duration": "कुल समय",
@@ -343,5 +343,7 @@
   "note-color-stop-1": "रंग 1",
   "note-color-stop-2": "रंग 2",
   "note-color-stop-3": "रंग 3",
-  "note-color-presets": "ग्रेडिएंट प्रीसेट"
+  "note-color-presets": "ग्रेडिएंट प्रीसेट",
+  "select-conversation": "बातचीत चुनें",
+  "conversation-untitled": "{0} बातचीत"
 }

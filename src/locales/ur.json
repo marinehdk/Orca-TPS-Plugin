@@ -96,7 +96,7 @@
   "heatmap-day-usage": "{0} · {1} · درخواستیں: {2}",
   "heatmap-day-empty": "{0} · استعمال کا کوئی ریکارڈ نہیں",
   "current-channel": "موجودہ چینل",
-  "channel-stats": "آخری 100 درخواستیں",
+  "channel-stats": "موجودہ",
   "clear-channel": "کوڈنگ کے ایک کام میں کتنے ٹوکن خرچ ہوتے ہیں، یہ جاننے کے لیے اعداد و شمار صاف کریں۔",
   "channel-reset": "ری سیٹ",
   "channel-duration": "کل وقت",
@@ -343,5 +343,7 @@
   "note-color-stop-1": "رنگ 1",
   "note-color-stop-2": "رنگ 2",
   "note-color-stop-3": "رنگ 3",
-  "note-color-presets": "گریڈینٹ پری سیٹس"
+  "note-color-presets": "گریڈینٹ پری سیٹس",
+  "select-conversation": "گفتگو منتخب کریں",
+  "conversation-untitled": "{0} گفتگو"
 }

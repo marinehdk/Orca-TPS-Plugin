@@ -96,7 +96,7 @@
   "heatmap-day-usage": "{0} · {1} · الطلبات: {2}",
   "heatmap-day-empty": "{0} · لا يوجد استخدام مسجّل",
   "current-channel": "القناة الحالية",
-  "channel-stats": "آخر 100 طلب",
+  "channel-stats": "الحالي",
   "clear-channel": "امسح الإحصاءات لتتبّع عدد الرموز المستهلكة في مهمة برمجية واحدة.",
   "channel-reset": "إعادة ضبط",
   "channel-duration": "الوقت الإجمالي",
@@ -343,5 +343,7 @@
   "note-color-stop-1": "اللون 1",
   "note-color-stop-2": "اللون 2",
   "note-color-stop-3": "اللون 3",
-  "note-color-presets": "تدرجات جاهزة"
+  "note-color-presets": "تدرجات جاهزة",
+  "select-conversation": "اختر محادثة",
+  "conversation-untitled": "محادثة {0}"
 }

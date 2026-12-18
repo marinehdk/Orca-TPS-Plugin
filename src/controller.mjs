@@ -4,6 +4,14 @@ import { harnessFamily } from './harnesses.mjs';
 import { countUsageRecord, emptyUsageCounters, usageCounterTokens, USAGE_COUNTER, isUsageTime } from './leaderboard_stats.mjs';
 
 export const CHANNEL_RESETS_KEY = 'tps:channel-resets';
+const CHANNEL_RECORD_LIMIT = 1000;
+const AGENT_DISPLAY_NAMES = {
+  agy: 'Antigravity CLI', antigravity: 'Antigravity CLI', claude: 'Claude Code', 'claude-desktop': 'Claude Code',
+  codex: 'Codex CLI', copilot: 'GitHub Copilot CLI', dsh: 'DeepSeek Harness',
+  gemini: 'Gemini CLI', grokbuild: 'Grok Build', hermes: 'Hermes Agent',
+  kimi: 'Kimi Code', mcode: 'MiniMax Code', omp: 'Oh My Pi', opencode: 'OpenCode', opencode2: 'OpenCode',
+  pi: 'Pi Agent', workbuddy: 'WorkBuddy'
+};
 
 function summarizeChannel(records) {
   const totals = emptyUsageCounters();
@@ -64,14 +72,66 @@ export function formatHitRatePercent(rate, locale) {
 }
 
 const isChannelTarget = target => Boolean(target && (target.worktreePath !== undefined || Array.isArray(target.sessions)));
-const targetKey = target => {
+const workspaceTargetKey = target => {
   if (!target) return null;
   if (isChannelTarget(target)) return JSON.stringify(['channel', target.key ?? null, target.worktreeId ?? null, target.worktreePath ?? null]);
   return JSON.stringify([target.key, target.provider, target.sessionId, target.transcriptPath, target.dbPath]);
 };
+const sessionIdentity = session => session?.provider && session?.sessionId
+  ? JSON.stringify([session.provider, session.sessionId]) : null;
+const conversationOptionId = session => {
+  const identity = sessionIdentity(session);
+  return identity ? `conv:${createHash('sha256').update(identity).digest('hex').slice(0, 16)}` : null;
+};
+function pickPreferredSession(sessions) {
+  const list = Array.isArray(sessions) ? sessions.filter(item => item?.provider && item?.sessionId) : [];
+  if (!list.length) return null;
+  return list
+    .map((session, index) => ({ session, index }))
+    .sort((a, b) => {
+      const workingA = a.session.state === 'working' ? 1 : 0;
+      const workingB = b.session.state === 'working' ? 1 : 0;
+      if (workingA !== workingB) return workingB - workingA;
+      const timeA = Number.isFinite(a.session.stateStartedAt) ? a.session.stateStartedAt : -1;
+      const timeB = Number.isFinite(b.session.stateStartedAt) ? b.session.stateStartedAt : -1;
+      if (timeA !== timeB) return timeB - timeA;
+      return a.index - b.index;
+    })[0].session;
+}
+function resolveSelectedSession(target, selectedByWorkspace) {
+  if (!isChannelTarget(target)) return null;
+  const sessions = Array.isArray(target.sessions) ? target.sessions : [];
+  if (!sessions.length) return null;
+  const wsKey = workspaceTargetKey(target);
+  const preferredId = selectedByWorkspace?.get(wsKey);
+  if (preferredId) {
+    const match = sessions.find(item => sessionIdentity(item) === preferredId);
+    if (match) return match;
+    selectedByWorkspace.delete(wsKey);
+  }
+  return target.selectedSession && sessions.some(item => sessionIdentity(item) === sessionIdentity(target.selectedSession))
+    ? target.selectedSession
+    : pickPreferredSession(sessions);
+}
+const withSelectedSession = (target, selected) => isChannelTarget(target)
+  ? { ...target, selectedSession: selected ?? null } : target;
+const targetKey = target => {
+  if (!target) return null;
+  if (isChannelTarget(target)) {
+    const selected = target.selectedSession !== undefined ? target.selectedSession : pickPreferredSession(target.sessions);
+    const selectedId = sessionIdentity(selected);
+    return JSON.stringify(['channel', target.key ?? null, target.worktreeId ?? null, target.worktreePath ?? null, selectedId]);
+  }
+  return workspaceTargetKey(target);
+};
 // Channel keys contain profile and worktree paths; expose only an opaque identity to the panel.
 export const publicChannelId = target => `channel:${createHash('sha256').update(targetKey(target)).digest('hex').slice(0, 24)}`;
-const sessionsSignature = target => isChannelTarget(target) ? JSON.stringify(target.sessions ?? []) : '';
+const sessionsSignature = target => isChannelTarget(target)
+  ? JSON.stringify([
+    sessionIdentity(target.selectedSession),
+    (target.sessions ?? []).map(item => [item.provider, item.sessionId, item.state ?? null, item.stateStartedAt ?? null, item.title ?? null, item.taskTitle ?? null])
+  ])
+  : '';
 const matchesTarget = (session, target) => {
   if (!session || !target) return false;
   if (isChannelTarget(target)) {
@@ -112,8 +172,38 @@ export function createTpsController(orca, {
   let holdUntil = -Infinity, dataStamp = '';
   let channelResets, pendingClear;
   let openTargets = [];
-  const projectReads = new Map(), channelReadAt = new Map(), backgroundReads = new Set();
+  const projectReads = new Map(), channelReadAt = new Map(), backgroundReads = new Set(), selectedByWorkspace = new Map();
   const registrations = [];
+
+  function conversationLabel(session) {
+    const raw = cleanText(session.taskTitle || session.title, 120).trim();
+    if (raw && raw !== session.sessionId) return raw;
+    const agent = AGENT_DISPLAY_NAMES[session.provider] || AGENT_DISPLAY_NAMES[harnessFamily(session.provider)] || session.provider || '';
+    const fallback = agent ? cleanText(t('conversation-untitled', agent), 120).trim() : '';
+    return fallback || cleanText(t('current-conversation'), 120);
+  }
+
+  function buildConversations(currentTarget) {
+    if (!isChannelTarget(currentTarget) || !Array.isArray(currentTarget.sessions) || !currentTarget.sessions.length) return [];
+    const selectedId = sessionIdentity(currentTarget.selectedSession);
+    const baseTitles = currentTarget.sessions.map(conversationLabel);
+    const counts = new Map();
+    for (const label of baseTitles) counts.set(label, (counts.get(label) ?? 0) + 1);
+    const seen = new Map();
+    return currentTarget.sessions.map((item, index) => {
+      const base = baseTitles[index];
+      const total = counts.get(base) ?? 0;
+      const ord = (seen.get(base) ?? 0) + 1;
+      seen.set(base, ord);
+      return {
+        id: conversationOptionId(item),
+        title: total > 1 ? `${base} #${ord}` : base,
+        provider: item.provider,
+        state: item.state ?? null,
+        selected: selectedId !== null && sessionIdentity(item) === selectedId
+      };
+    });
+  }
 
   function state() {
     const channelId = isChannelTarget(target) ? publicChannelId(target) : null;
@@ -121,8 +211,10 @@ export function createTpsController(orca, {
     const after = isUsageTime(clearedAt) ? clearedAt : null;
     // Apply the same boundary to cached, live and late-arriving records. The
     // underlying history remains available to personal stats and the leaderboard.
-    const recent = session?.records?.slice(0, 100) ?? [];
+    const recent = session?.records?.slice(0, CHANNEL_RECORD_LIMIT) ?? [];
     const records = after === null ? recent : recent.filter(row => row.completedAt > after);
+    const conversations = buildConversations(target);
+    const selectedConversationId = conversations.find(item => item.selected)?.id ?? null;
     return {
       instanceId, generation,
       activeSession: target ? (channelId ? {
@@ -134,6 +226,8 @@ export function createTpsController(orca, {
         title: cleanText(target.title || session?.title || t('current-conversation')),
         provider: target.provider
       }) : null,
+      conversations,
+      selectedConversationId,
       records, channelStats: summarizeChannel(records),
       loading, updatedAt: after === null ? updatedAt : Math.max(updatedAt ?? 0, after),
       warnings: warnings.map(value => cleanText(translateNotice(value), 500)).filter(Boolean),
@@ -185,13 +279,44 @@ export function createTpsController(orca, {
     return pendingClear;
   }
 
+  async function selectConversation(input) {
+    if (stopped || !isChannelTarget(target) || input?.instanceId !== instanceId) return state();
+    const convId = typeof input?.conversationId === 'string' ? input.conversationId : '';
+    const match = (target.sessions ?? []).find(item => conversationOptionId(item) === convId);
+    if (!match) return state();
+    const wsKey = workspaceTargetKey(target);
+    const nextIdentity = sessionIdentity(match);
+    if (selectedByWorkspace.get(wsKey) === nextIdentity && sessionIdentity(target.selectedSession) === nextIdentity) {
+      return state();
+    }
+    selectedByWorkspace.set(wsKey, nextIdentity);
+    const nextTarget = withSelectedSession(target, match);
+    const nextKey = targetKey(nextTarget);
+    const saved = cache ? await cache.get(publicChannelId(nextTarget)) : null;
+    if (stopped || workspaceTargetKey(target) !== wsKey) return state();
+    generation += 1;
+    key = nextKey;
+    sessionsSig = sessionsSignature(nextTarget);
+    target = nextTarget;
+    session = saved ? { provider: 'channel', records: saved.records } : null;
+    warnings = [];
+    updatedAt = saved?.updatedAt ?? null;
+    lastReadAt = -Infinity;
+    holdUntil = -Infinity;
+    dataStamp = '';
+    loading = !saved;
+    void publish();
+    return loadCurrent(true);
+  }
+
   function rememberOpenTargets(context, current) {
     if (!Array.isArray(context?.openTargets)) return;
     openTargets = context.openTargets;
-    const visible = current && !openTargets.some(item => targetKey(item) === targetKey(current))
+    const currentWsKey = workspaceTargetKey(current);
+    const visible = current && !openTargets.some(item => workspaceTargetKey(item) === currentWsKey)
       ? [current, ...openTargets] : openTargets;
     onOpenTargets(visible);
-    const keys = new Set(visible.map(targetKey));
+    const keys = new Set(visible.map(workspaceTargetKey));
     for (const value of channelReadAt.keys()) if (!keys.has(value)) channelReadAt.delete(value);
   }
 
@@ -202,7 +327,9 @@ export function createTpsController(orca, {
       try { context = await readActive(); }
       catch { context = { target: null, notice: ['notice.read-current-failed'] }; }
       if (stopped) return;
-      const next = context?.target ?? null, nextKey = targetKey(next), nextSessionsSig = sessionsSignature(next);
+      const rawNext = context?.target ?? null;
+      const next = rawNext ? withSelectedSession(rawNext, resolveSelectedSession(rawNext, selectedByWorkspace)) : null;
+      const nextKey = targetKey(next), nextSessionsSig = sessionsSignature(next);
       const notice = context?.notice ?? (context?.message || [next
         ? (isChannelTarget(next) ? 'notice.empty-channel-requests' : 'notice.empty-conversation-requests')
         : 'notice.empty-page-conversation']);
@@ -218,6 +345,7 @@ export function createTpsController(orca, {
         return;
       }
       const changed = nextKey !== key;
+      const sessionsChanged = Boolean(next && !changed && nextSessionsSig !== sessionsSig);
       const messageChanged = JSON.stringify(notice) !== JSON.stringify(emptyNotice);
       let loadingCleared = false;
       if (changed) {
@@ -238,7 +366,7 @@ export function createTpsController(orca, {
           loading = false;
           loadingCleared = true;
         }
-        if (next && nextSessionsSig !== sessionsSig) {
+        if (sessionsChanged) {
           sessionsSig = nextSessionsSig;
           lastReadAt = -Infinity;
         }
@@ -246,7 +374,7 @@ export function createTpsController(orca, {
       target = next;
       emptyNotice = notice;
       rememberOpenTargets(context, next);
-      if (changed || messageChanged || loadingCleared) void publish();
+      if (changed || sessionsChanged || messageChanged || loadingCleared) void publish();
     })();
     contextPending = task;
     try { await task; }
@@ -257,7 +385,7 @@ export function createTpsController(orca, {
     if (!cache || !isChannelTarget(requestedTarget)) return readSession(requestedTarget);
     const channel = targetKey(requestedTarget);
     if (projectReads.has(channel)) return projectReads.get(channel);
-    channelReadAt.set(channel, now());
+    channelReadAt.set(workspaceTargetKey(requestedTarget), now());
     const id = publicChannelId(requestedTarget);
     const pending = (async () => {
       await cache.get(id);
@@ -275,10 +403,13 @@ export function createTpsController(orca, {
     if (!cache || stopped || backgroundReads.size >= backgroundLimit || !openTargets.length) return;
     let candidate = null, oldest = Infinity;
     const threshold = now() - backgroundPollMs;
+    const activeWsKey = workspaceTargetKey(target);
     for (const open of openTargets) {
-      const channel = targetKey(open), last = channelReadAt.get(channel) ?? -Infinity;
-      if (channel !== key && !projectReads.has(channel) && last <= threshold && last < oldest) {
-        candidate = open;
+      const wsKey = workspaceTargetKey(open), last = channelReadAt.get(wsKey) ?? -Infinity;
+      const prepared = withSelectedSession(open, pickPreferredSession(open.sessions));
+      const channel = targetKey(prepared);
+      if (wsKey !== activeWsKey && !projectReads.has(channel) && last <= threshold && last < oldest) {
+        candidate = prepared;
         oldest = last;
       }
     }
@@ -363,6 +494,7 @@ export function createTpsController(orca, {
     }
     registrations.push(
       orca.panels.handle('tps.state', state),
+      orca.panels.handle('tps.select-session', selectConversation),
       orca.panels.handle('tps.clear-channel', clearChannel),
       orca.panels.handle('tps.refresh', refresh),
       orca.commands.register('tps.refresh', refresh)

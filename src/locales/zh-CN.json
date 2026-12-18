@@ -96,7 +96,7 @@
   "heatmap-day-usage": "{0} · {1} · {2} 次请求",
   "heatmap-day-empty": "{0} · 无用量记录",
   "current-channel": "当前频道",
-  "channel-stats": "近100次统计",
+  "channel-stats": "当前统计",
   "clear-channel": "清除统计信息，可用于统计单次开发消耗的 Token 数量。",
   "channel-reset": "重置",
   "channel-duration": "总耗时",
@@ -343,5 +343,7 @@
   "note-color-stop-1": "颜色 1",
   "note-color-stop-2": "颜色 2",
   "note-color-stop-3": "颜色 3",
-  "note-color-presets": "快捷渐变"
+  "note-color-presets": "快捷渐变",
+  "select-conversation": "选择对话",
+  "conversation-untitled": "{0} 对话"
 }

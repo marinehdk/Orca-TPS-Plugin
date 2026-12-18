@@ -6,9 +6,14 @@ const PROFILE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const REMOTE_HOST = /^(?:runtime|ssh):[^\s]+$/;
 const REMOTE_IDENTITY = /^identity:wt2:(?:runtime|ssh)(?:%3A|:)/i;
 const text = value => typeof value === 'string' && value.length > 0 && value.length <= 32768 && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
+const trimmedText = value => {
+  const clean = text(value)?.trim();
+  return clean || null;
+};
 const list = value => Array.isArray(value) ? value : [];
 const empty = id => ({ target: null, notice: [id] });
 const providerName = value => isSessionHarness(value) ? value : null;
+const AGENT_STATES = new Set(['working', 'blocked', 'waiting', 'done']);
 
 /** The packaged Orca default, also usable without APPDATA in a plugin worker. */
 export function activeProfileUserData(options = {}) {
@@ -62,18 +67,110 @@ function isAbsoluteWorkspacePath(rawPath, remote, platform) {
   return (platform === 'win32' ? path.win32 : path.posix).isAbsolute(value);
 }
 
-function normalizeHostAgents(agents) {
-  const sessions = [], seen = new Set();
+function isGenericTitle(title, { provider, sessionId, workspaceName, displayName } = {}) {
+  if (!title) return true;
+  if (sessionId && title === sessionId) return true;
+  const lower = title.toLowerCase();
+  if (provider && lower === provider.toLowerCase()) return true;
+  const ws = trimmedText(workspaceName);
+  if (ws && lower === ws.toLowerCase()) return true;
+  const disp = trimmedText(displayName);
+  if (disp && lower === disp.toLowerCase()) return true;
+  return false;
+}
+
+function needsSessionTitle(item, workspace, context) {
+  const sessionId = text(item?.sessionId);
+  if (!providerName(item?.agent) || !sessionId || sessionId.length > 512) return false;
+  if (trimmedText(item?.task?.title) || trimmedText(item?.taskTitle)) return false;
+  return isGenericTitle(trimmedText(item?.title), {
+    provider: item.agent,
+    sessionId,
+    workspaceName: workspace?.name,
+    displayName: context?.displayName
+  });
+}
+
+function buildHistoryMap(historySessions) {
+  const byKey = new Map();
+  for (const item of list(historySessions)) {
+    const provider = providerName(item?.agent);
+    const sessionId = text(item?.sessionId);
+    if (!provider || !sessionId || sessionId.length > 512) continue;
+    const title = trimmedText(item?.title);
+    const cleanTitle = title && title !== sessionId ? title : null;
+    const key = `${provider}:${sessionId}`;
+    if (!byKey.has(key) || (!byKey.get(key).title && cleanTitle)) {
+      byKey.set(key, { title: cleanTitle });
+    }
+  }
+  return byKey;
+}
+
+function pickState(current, next, currentAt, nextAt) {
+  if (current === 'working' || next === 'working') return 'working';
+  if (!current) return next;
+  if (!next) return current;
+  return (nextAt ?? -1) >= (currentAt ?? -1) ? next : current;
+}
+
+function sortHostSessions(sessions) {
+  return sessions
+    .map((session, index) => ({ session, index }))
+    .sort((a, b) => {
+      const workingA = a.session.state === 'working' ? 1 : 0;
+      const workingB = b.session.state === 'working' ? 1 : 0;
+      if (workingA !== workingB) return workingB - workingA;
+      const timeA = Number.isFinite(a.session.stateStartedAt) ? a.session.stateStartedAt : -1;
+      const timeB = Number.isFinite(b.session.stateStartedAt) ? b.session.stateStartedAt : -1;
+      if (timeA !== timeB) return timeB - timeA;
+      return a.index - b.index;
+    })
+    .map(({ session }) => session);
+}
+
+function normalizeHostAgents(agents, { workspaceName, displayName, historySessions } = {}) {
+  const history = buildHistoryMap(historySessions);
+  const byKey = new Map();
   for (const item of list(agents)) {
     const provider = providerName(item?.agent);
     const sessionId = text(item?.sessionId);
     if (!provider || !sessionId || sessionId.length > 512) continue;
     const key = `${provider}:${sessionId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    sessions.push({ provider, sessionId });
+    const state = AGENT_STATES.has(item?.state) ? item.state : null;
+    const stateStartedAt = typeof item?.stateStartedAt === 'number' && Number.isFinite(item.stateStartedAt) && item.stateStartedAt >= 0
+      ? item.stateStartedAt : null;
+    const rawTaskTitle = trimmedText(item?.task?.title) ?? trimmedText(item?.taskTitle);
+    const taskTitle = rawTaskTitle && rawTaskTitle !== sessionId ? rawTaskTitle : null;
+    const rawTitle = trimmedText(item?.title);
+    const historyTitle = history.get(key)?.title ?? null;
+    let title = rawTitle && rawTitle !== sessionId ? rawTitle : null;
+    if (historyTitle && isGenericTitle(title, { provider, sessionId, workspaceName, displayName })) {
+      title = historyTitle;
+    }
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, {
+        provider,
+        agent: provider,
+        sessionId,
+        state,
+        stateStartedAt,
+        title,
+        taskTitle
+      });
+    } else {
+      existing.state = pickState(existing.state, state, existing.stateStartedAt, stateStartedAt);
+      if (stateStartedAt !== null && (existing.stateStartedAt === null || stateStartedAt > existing.stateStartedAt)) {
+        existing.stateStartedAt = stateStartedAt;
+      }
+      if (!existing.taskTitle && taskTitle) existing.taskTitle = taskTitle;
+      if ((!existing.title || isGenericTitle(existing.title, { provider, sessionId, workspaceName, displayName })) && title) {
+        existing.title = title;
+      }
+    }
   }
-  return sessions;
+  return sortHostSessions([...byKey.values()]);
 }
 
 function buildWorkspaceTarget(workspace, sessions, { fallbackTitle, platform }) {
@@ -111,7 +208,7 @@ function indexWorkspaces(rows) {
 /**
  * Pure Host-API channel selection using workspace.readContext, workspace.list, and agents.list.
  */
-export function selectHostConversation({ context, workspaces, agentsByWorkspace = new Map() }, {
+export function selectHostConversation({ context, workspaces, agentsByWorkspace = new Map(), sessionsByWorkspace = new Map() }, {
   includeRemote = false, includeOpen = true, platform = process.platform
 } = {}) {
   const rows = list(workspaces);
@@ -124,7 +221,10 @@ export function selectHostConversation({ context, workspaces, agentsByWorkspace 
       if (openTargets.length >= 64) break;
       const hostId = text(row?.hostId) ?? 'local';
       if (hostId !== 'local' && (!includeRemote || !REMOTE_HOST.test(hostId))) continue;
-      const target = buildWorkspaceTarget(row, normalizeHostAgents(agentsByWorkspace.get(row.id)), { platform });
+      const target = buildWorkspaceTarget(row, normalizeHostAgents(agentsByWorkspace.get(row.id), {
+        workspaceName: row?.name,
+        historySessions: sessionsByWorkspace.get(row.id)
+      }), { platform });
       if (target) openTargets.push(target);
     }
   }
@@ -141,7 +241,11 @@ export function selectHostConversation({ context, workspaces, agentsByWorkspace 
   if (hostId !== 'local' && (!remote || !includeRemote)) {
     return { ...empty('notice.remote-conversation'), ...(openTargets ? { openTargets } : {}) };
   }
-  const sessions = normalizeHostAgents(agentsByWorkspace.get(focused.id) ?? agentsByWorkspace.get(focusedId));
+  const sessions = normalizeHostAgents(agentsByWorkspace.get(focused.id) ?? agentsByWorkspace.get(focusedId), {
+    workspaceName: focused.name,
+    displayName: context?.displayName,
+    historySessions: sessionsByWorkspace.get(focused.id) ?? sessionsByWorkspace.get(focusedId)
+  });
   const target = buildWorkspaceTarget(focused, sessions, { fallbackTitle: context?.displayName, platform });
   if (!target) return { ...empty('notice.empty-channel-requests'), ...(openTargets ? { openTargets } : {}) };
   if (openTargets && !openTargets.some(item => item.key === target.key)) openTargets.unshift(target);
@@ -161,6 +265,7 @@ export function createHostConversationReader(orca, {
   const canReadWorkspaces = () => Boolean(orca?.grantedCapabilities?.includes('workspace:read')) &&
     hasMethod('workspace.readContext') && hasMethod('workspace.list');
   const canReadAgents = () => Boolean(orca?.grantedCapabilities?.includes('agent:read')) && hasMethod('agents.list');
+  const canReadAgentSessions = () => Boolean(orca?.grantedCapabilities?.includes('agent:read')) && hasMethod('agent.listSessions');
   let cachedContext;
   let hasCachedContext = false;
 
@@ -179,6 +284,16 @@ export function createHostConversationReader(orca, {
     try {
       const response = await host.call('agents.list');
       return list(response?.agents);
+    } catch {
+      return [];
+    }
+  }
+
+  async function listSessions(workspaceId) {
+    if (!canReadAgentSessions()) return [];
+    try {
+      const response = await host.call('agent.listSessions', { workspaceId, limit: 50 });
+      return list(response?.sessions);
     } catch {
       return [];
     }
@@ -208,10 +323,19 @@ export function createHostConversationReader(orca, {
       }
       const focusedRow = focusedId ? byId.get(focusedId) : null;
       const agentsByWorkspace = new Map();
+      const sessionsByWorkspace = new Map();
       const queries = [];
+      let focusedQuery = null;
       if (focusedRow) {
         const fetchFocused = focusedRow.paired ? listFocusedAgents() : listAgents(focusedRow.id);
-        queries.push(fetchFocused.then(agents => agentsByWorkspace.set(focusedRow.id, agents)));
+        focusedQuery = fetchFocused.then(async agents => {
+          agentsByWorkspace.set(focusedRow.id, agents);
+          if (!focusedRow.paired && canReadAgentSessions() &&
+              agents.some(item => needsSessionTitle(item, focusedRow, context))) {
+            sessionsByWorkspace.set(focusedRow.id, await listSessions(focusedRow.id));
+          }
+        });
+        queries.push(focusedQuery);
       }
       if (includeOpen && canReadAgents()) {
         for (const row of localWorkspaces) {
@@ -224,7 +348,7 @@ export function createHostConversationReader(orca, {
         }
       }
       await Promise.all(queries);
-      return selectHostConversation({ context, workspaces, agentsByWorkspace }, {
+      return selectHostConversation({ context, workspaces, agentsByWorkspace, sessionsByWorkspace }, {
         includeRemote: allowRemote, includeOpen, platform
       });
     } catch {

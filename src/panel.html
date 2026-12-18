@@ -448,21 +448,31 @@
       max-width: 48%; min-height: 27px; padding: 4px 9px; border-radius: 9px;
       font-size: 12px; overflow-wrap: anywhere;
     }
-    .channel-summary .war-totals {
-      grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0;
+    .channel-session-row { margin-top: 6px; min-width: 0; }
+    .channel-session-select {
+      display: block; width: 100%; min-width: 0; height: 26px; padding: 2px 8px;
+      border: 1px solid var(--line); border-radius: 8px;
+      background: color-mix(in srgb, var(--page) 68%, var(--surface));
+      color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.3;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+    }
+    .channel-session-select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); }
+    .channel-session-select:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+    .channel-session-select:disabled { opacity: .65; cursor: default; }
+    #current-data .war-totals {
+      grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0;
       padding-top: 7px; margin-top: 7px;
     }
     #current-data .war-stat {
-      justify-content: flex-start; gap: clamp(2px, 1.2cqi, 6px);
-      padding: 1px 0 1px clamp(2px, 9cqi - 23px, 20px);
+      flex-wrap: nowrap; justify-content: center; gap: clamp(2px, 1cqi, 5px);
+      padding: 1px clamp(2px, 1cqi, 5px);
     }
-    .channel-summary .war-totals:last-child::after { content: ""; border-inline-start: 1px solid var(--line); }
-    .channel-summary .war-stat-icon { width: clamp(13px, 5cqi, 18px); }
-    .channel-summary .war-stat-icon svg { width: 100%; height: auto; aspect-ratio: 1; }
-    .channel-summary .war-value { font-size: clamp(13px, 5.2cqi, 20px); }
-    .channel-summary .war-value small { font-size: clamp(9px, 3cqi, 11px); }
-    .channel-summary .war-value.is-long { font-size: clamp(11px, 4.5cqi, 18px); }
-    .channel-summary .war-value.is-very-long { font-size: clamp(10px, 4cqi, 16px); }
+    #current-data .war-stat-icon { width: clamp(11px, 4.2cqi, 16px); }
+    #current-data .war-stat-icon svg { width: 100%; height: auto; aspect-ratio: 1; }
+    #current-data .war-value { font-size: clamp(11px, 4.3cqi, 17px); }
+    #current-data .war-value small { font-size: clamp(8.5px, 2.8cqi, 10.5px); }
+    #current-data .war-value.is-long { font-size: clamp(10px, 3.8cqi, 15px); }
+    #current-data .war-value.is-very-long { font-size: clamp(9.5px, 3.4cqi, 13.5px); }
     .channel-summary .war-value.elapsed { color: var(--purple); }
     .channel-summary .war-stat-icon.elapsed { color: var(--icon-color, var(--purple)); }
     .channel-summary .war-stat-icon.hit { color: var(--icon-color, var(--cache)); }
@@ -1572,7 +1582,7 @@
       }
       & :is(#usage, #leaderboard, .ladder-rows, .records, #war, .war-controls) { gap: var(--space); }
       & :is(.war-totals, .metrics, .ladder-user-stats) { margin-top: var(--space); padding-top: var(--space); }
-      & :is(.war-value:not(.is-long, .is-very-long), .speed-value:not(.is-long, .is-very-long)) {
+      & :is(#war .war-value:not(.is-long, .is-very-long), .speed-value:not(.is-long, .is-very-long)) {
         font-size: var(--value-size);
       }
       & .records { margin-top: var(--space); padding-block: 3px; }
@@ -1605,6 +1615,8 @@
       & .title-bar { min-height: 28px; }
       & .panel-logo { width: 24px; height: 24px; }
       & .panel-title-link { font-size: 15px; }
+      & .channel-session-row { margin-top: 4px; }
+      & .channel-session-select { height: 24px; padding: 1px 6px; font-size: 11px; border-radius: 7px; }
       & .identity { row-gap: 0; }
       & :is(.model, .ladder-name, .ladder-total, .war-model, .war-amount, .rank-tps) { font-size: 13px; }
       & .metric-value:not(.is-long, .is-very-long) { font-size: 13px; }
@@ -2176,18 +2188,15 @@
             <span data-i18n="channel-reset"></span>
           </button>
         </div>
+        <div class="channel-session-row" id="channel-session-row" hidden>
+          <select class="channel-session-select" id="channel-conversation" data-i18n-aria-label="select-conversation"></select>
+        </div>
         <div class="war-totals">
           <div class="war-stat" data-i18n-title="total-usage">
             <span class="war-stat-icon tokens" role="img" data-i18n-aria-label="total-usage">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#usage-token-icon"/></svg>
             </span>
             <strong class="war-value tokens" id="channel-tokens">0</strong>
-          </div>
-          <div class="war-stat" data-i18n-title="request-count">
-            <span class="war-stat-icon requests" role="img" data-i18n-aria-label="request-count">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#usage-request-icon"/></svg>
-            </span>
-            <strong class="war-value requests"><span id="channel-requests">0</span><small data-i18n="requests-unit"></small></strong>
           </div>
           <div class="war-stat" data-i18n-title="channel-duration">
             <span class="war-stat-icon elapsed" role="img" data-i18n-aria-label="channel-duration">
@@ -2197,8 +2206,6 @@
             </span>
             <strong class="war-value elapsed" id="channel-duration">00:00</strong>
           </div>
-        </div>
-        <div class="war-totals">
           <div class="war-stat" data-i18n-title="channel-average">
             <span class="war-stat-icon speed-max" role="img" data-i18n-aria-label="channel-average">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#usage-speed-icon"/></svg>
@@ -2689,7 +2696,7 @@
     (() => {
       'use strict';
       const ui = Object.fromEntries(['current-data', 'current-scroll', 'updated-wrap', 'updated-icon', 'updated', 'error', 'warnings',
-        'channel-clear', 'channel-requests', 'channel-tokens', 'channel-duration', 'channel-tps', 'channel-tps-unit', 'channel-hit-rate',
+        'channel-session-row', 'channel-conversation', 'channel-clear', 'channel-tokens', 'channel-duration', 'channel-tps', 'channel-tps-unit', 'channel-hit-rate',
         'loading', 'records', 'empty', 'empty-text', 'record-template'].map(id => [id, byId(id)]));
       const views = [...byId('panel-tabs').children];
       const lifetime = new AbortController(), listen = { signal: lifetime.signal };
@@ -2729,7 +2736,7 @@
       let current = null, busy = false, problem = null, revision = 0, disposed = false;
       let clearTarget;
       let versionStatus, versionRevision = 0;
-      let drawnRecords = '', recordNodes = new Map(), currentFrame, drawnWarnings, resetScroll = false, lastUpdatedAt;
+      let drawnRecords = '', drawnConversations = '', recordNodes = new Map(), currentFrame, drawnWarnings, resetScroll = false, lastUpdatedAt;
       let animateChannelKey = null, seenRecordKeys = new Set(), suppressInsertAnimation = false;
       const CARD_STARS = [
         { x: '6%', y: '10%', dx: '-12px', dy: '-15px', delay: '.36s', dur: '1.35s', size: '12px', color: '#ff6b8b' },
@@ -3387,7 +3394,6 @@
         const compact = tokens >= 999_950 ? formatMillionTokens(tokens)
           : tokens >= 10_000 ? locale.number(tokens / 1000, { maximumFractionDigits: 1 }) + ' K' : number(tokens);
         metric('channel-tokens', 'total-usage', compact, number(tokens));
-        metric('channel-requests', 'request-count', number(count));
         const ms = stats?.durationMs ?? 0;
         metric('channel-duration', 'channel-duration', ms || !count ? channelDuration(ms) : '—',
           ms || !count ? locale.number(ms / 1000, { maximumFractionDigits: 3 }) + ' ' + t('seconds-unit') : '—');
@@ -3405,9 +3411,30 @@
         if (disposed || ui['current-data'].hidden) return;
         const completed = record => numeric(record.completedAt) ? record.completedAt : 0;
         const records = (current?.records ?? []).filter(record => record && typeof record === 'object')
-          .sort((a, b) => completed(b) - completed(a)).slice(0, 100);
+          .sort((a, b) => completed(b) - completed(a)).slice(0, 1000);
         const working = busy || Boolean(current?.loading);
         ui['current-data'].setAttribute('aria-busy', String(working));
+        const conversations = Array.isArray(current?.conversations) ? current.conversations : [];
+        const showConversations = conversations.length > 1;
+        ui['channel-session-row'].hidden = !showConversations;
+        if (showConversations) {
+          const selectedConv = current?.selectedConversationId || conversations.find(item => item.selected)?.id || conversations[0]?.id || '';
+          const convSig = JSON.stringify(conversations.map(({ id, title }) => [id, title]));
+          if (convSig !== drawnConversations) {
+            drawnConversations = convSig;
+            ui['channel-conversation'].replaceChildren(...conversations.map(item =>
+              el('option', { value: item.id, text: item.title })
+            ));
+          }
+          if (ui['channel-conversation'].value !== selectedConv) ui['channel-conversation'].value = selectedConv;
+          const activeConv = conversations.find(item => item.id === ui['channel-conversation'].value);
+          ui['channel-conversation'].title = activeConv?.title ?? '';
+          ui['channel-conversation'].disabled = busy;
+        } else {
+          drawnConversations = '';
+          ui['channel-conversation'].replaceChildren();
+          ui['channel-conversation'].title = '';
+        }
         clearTarget = !working && records.length && current?.activeSession?.provider === 'channel'
           ? { instanceId: current.instanceId, generation: current.generation, channelId: current.activeSession.id } : null;
         ui['channel-clear'].disabled = !clearTarget;
@@ -3480,6 +3507,12 @@
       ui['channel-clear'].addEventListener('click', () => {
         if (clearTarget) void request('tps.clear-channel', clearTarget);
       }, listen);
+      ui['channel-conversation'].addEventListener('change', () => {
+        const conversationId = ui['channel-conversation'].value;
+        if (conversationId && current?.instanceId) {
+          void request('tps.select-session', { instanceId: current.instanceId, conversationId });
+        }
+      }, listen);
       async function request(name, payload) {
         if (busy || disposed || !bridge) return;
         const pendingRevision = revision;
@@ -3533,6 +3566,7 @@
         suppressInsertAnimation = suppressUsageDelta = true;
         stopUsageAnimations(false);
         drawnRecords = '';
+        drawnConversations = '';
         recordNodes.clear();
         drawnUsage = drawnHeat = heatLayout = undefined;
         heatTip.hidden = true;

@@ -31,7 +31,8 @@ function panelRecord(record) {
 }
 
 const MEMORY_LIMIT = 64;
-const cleanRecords = records => recentRecords(records.map(panelRecord), 100);
+const CHANNEL_LIMIT = 1000;
+const cleanRecords = records => recentRecords(records.map(panelRecord), CHANNEL_LIMIT);
 
 function sameRecords(before, after) {
   return before.length === after.length && after.every((row, index) => {
@@ -61,7 +62,7 @@ export function createChannelCache(panels, { now = Date.now } = {}) {
     try { stored = panels.readPanel('current-data', key)?.value; }
     catch { /* A damaged or unavailable cache can be rebuilt. */ }
     if (!Number.isFinite(stored?.updatedAt) || !Array.isArray(stored.records)) return remember(key, null);
-    const records = stored.records.slice(0, 100).flatMap(row => {
+    const records = stored.records.slice(0, CHANNEL_LIMIT).flatMap(row => {
       const safe = panelRecord(row);
       return safe && /^[0-9a-f]{24}$/.test(row.id) ? [{ ...safe, id: row.id }] : [];
     });

@@ -96,7 +96,7 @@
   "heatmap-day-usage": "{0} · {1} · Запросы · {2}",
   "heatmap-day-empty": "{0} · Нет записей о расходе",
   "current-channel": "Текущий канал",
-  "channel-stats": "Последние 100 запросов",
+  "channel-stats": "Текущие",
   "clear-channel": "Сбросьте статистику, чтобы узнать, сколько токенов уходит на одну задачу по разработке.",
   "channel-reset": "Сбросить",
   "channel-duration": "Общее время",
@@ -343,5 +343,7 @@
   "note-color-stop-1": "Цвет 1",
   "note-color-stop-2": "Цвет 2",
   "note-color-stop-3": "Цвет 3",
-  "note-color-presets": "Готовые градиенты"
+  "note-color-presets": "Готовые градиенты",
+  "select-conversation": "Выбрать диалог",
+  "conversation-untitled": "Диалог {0}"
 }

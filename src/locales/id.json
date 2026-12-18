@@ -96,7 +96,7 @@
   "heatmap-day-usage": "{0} · {1} · Permintaan: {2}",
   "heatmap-day-empty": "{0} · Tidak ada penggunaan tercatat",
   "current-channel": "Kanal saat ini",
-  "channel-stats": "100 permintaan terakhir",
+  "channel-stats": "Saat ini",
   "clear-channel": "Hapus statistik untuk mengukur penggunaan token dalam satu tugas pemrograman.",
   "channel-reset": "Atur ulang",
   "channel-duration": "Total waktu",
@@ -343,5 +343,7 @@
   "note-color-stop-1": "Warna 1",
   "note-color-stop-2": "Warna 2",
   "note-color-stop-3": "Warna 3",
-  "note-color-presets": "Preset gradien"
+  "note-color-presets": "Preset gradien",
+  "select-conversation": "Pilih percakapan",
+  "conversation-untitled": "Percakapan {0}"
 }

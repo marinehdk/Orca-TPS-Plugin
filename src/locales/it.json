@@ -96,7 +96,7 @@
   "heatmap-day-usage": "{0} · {1} · Richieste · {2}",
   "heatmap-day-empty": "{0} · Nessun utilizzo registrato",
   "current-channel": "Canale corrente",
-  "channel-stats": "Ultime 100 richieste",
+  "channel-stats": "Attuale",
   "clear-channel": "Azzera le statistiche per misurare quanti token consuma una singola attività di sviluppo.",
   "channel-reset": "Azzera",
   "channel-duration": "Tempo totale",
@@ -343,5 +343,7 @@
   "note-color-stop-1": "Colore 1",
   "note-color-stop-2": "Colore 2",
   "note-color-stop-3": "Colore 3",
-  "note-color-presets": "Sfumature rapide"
+  "note-color-presets": "Sfumature rapide",
+  "select-conversation": "Seleziona conversazione",
+  "conversation-untitled": "Conversazione {0}"
 }

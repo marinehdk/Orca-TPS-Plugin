@@ -1500,9 +1500,14 @@ async function codexHeader(file) {
         const forkedAt = forkedFrom
           ? (millisecondTimestamp(payload.timestamp) ?? millisecondTimestamp(row.timestamp))
           : null;
+        const sourceObj = object(payload.source);
+        const subagent = object(sourceObj?.subagent);
+        const parentSessionId = shortText(object(subagent?.thread_spawn)?.parent_thread_id);
         return {
           sessionId: shortText(payload.id), cwd: shortText(payload.cwd),
-          forkedAt: Number.isFinite(forkedAt) ? forkedAt : null
+          forkedAt: Number.isFinite(forkedAt) ? forkedAt : null,
+          parentSessionId,
+          isSubagent: Boolean(parentSessionId || subagent || payload.source === 'subagent')
         };
       }
     }
@@ -1514,7 +1519,7 @@ async function codexFileRecords(file, pace) {
   const metadata = await stat(file);
   if (!metadata.isFile()) throw new Error('not_a_regular_file');
   if (metadata.size > USAGE_MAX_FILE_BYTES) throw Object.assign(new Error('session_file_too_large'), { code: 'too_large' });
-  let { sessionId = null, cwd = null, forkedAt = null } = await codexHeader(file);
+  let { sessionId = null, cwd = null, forkedAt = null, parentSessionId = null, isSubagent = false } = await codexHeader(file);
   let resolvedId = sessionId;
   const fallbackId = 'file-' + sha(path.basename(file)).slice(0, 16);
   const parser = createCodexParser(() => resolvedId, { limit: Infinity, forkedAt });
@@ -1527,12 +1532,26 @@ async function codexFileRecords(file, pace) {
           resolvedId = sessionId;
         }
         cwd ??= shortText(payload.cwd);
+        const sourceObj = object(payload.source);
+        const subagent = object(sourceObj?.subagent);
+        parentSessionId ??= shortText(object(subagent?.thread_spawn)?.parent_thread_id);
+        if (parentSessionId || subagent || payload.source === 'subagent') isSubagent = true;
       }
     }
     parser.feed([row]);
   }, pace);
   if (!resolvedId) resolvedId = fallbackId;
-  return { complete, records: parser.finish().map(record => ({ ...record, sessionId, cwd, provider: 'codex' })) };
+  return {
+    complete,
+    records: parser.finish().map(record => ({
+      ...record,
+      sessionId,
+      cwd,
+      provider: 'codex',
+      ...(parentSessionId ? { parentSessionId } : {}),
+      ...(isSubagent || record.isSubagent ? { isSubagent: true } : {})
+    }))
+  };
 }
 
 async function sessionFileRecords(provider, file, isSubagent, pace, fallback = {}) {
@@ -1559,7 +1578,7 @@ async function fileUsageUnit(provider, file, onUnavailable, excludeOhMyPi = fals
   }
   const stamp = [
     identity(file.path), file.size, file.mtimeMs,
-    ...(provider === 'codex' ? [] : ['meta2']),
+    ...(provider === 'codex' ? ['subagent1'] : ['meta2']),
     ...subagents.map(item => `${item.size}:${item.mtimeMs}`)
   ].join(':');
   return {
@@ -2835,7 +2854,7 @@ function upgradeFromProxy(session, proxy) {
 }
 
 /** Match proxy requests once across a channel, preserving logs that have no unique proxy match. */
-export function mergeChannelProxyRecords(entries) {
+export function mergeChannelProxyRecords(entries, limit = 1000) {
   const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
   const sessions = entries.map(entry => ({
     ...entry,
@@ -2903,7 +2922,7 @@ export function mergeChannelProxyRecords(entries) {
   }
   return [...merged.entries()]
     .sort(([keyA, a], [keyB, b]) => b.completedAt - a.completedAt || compare(keyA, keyB))
-    .slice(0, 100).map(([, value]) => value);
+    .slice(0, limit).map(([, value]) => value);
 }
 
 const FRAME_MAGIC = 0xfd2fb528;

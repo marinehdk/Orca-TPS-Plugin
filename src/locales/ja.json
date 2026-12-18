@@ -96,7 +96,7 @@
   "heatmap-day-usage": "{0} · {1} · リクエスト数 · {2}",
   "heatmap-day-empty": "{0} · 使用量の記録なし",
   "current-channel": "現在のチャンネル",
-  "channel-stats": "直近100件の統計",
+  "channel-stats": "現在の統計",
   "clear-channel": "統計をクリアすると、1回の開発作業で消費したトークン数を確認できます。",
   "channel-reset": "リセット",
   "channel-duration": "合計時間",
@@ -343,5 +343,7 @@
   "note-color-stop-1": "色 1",
   "note-color-stop-2": "色 2",
   "note-color-stop-3": "色 3",
-  "note-color-presets": "グラデーション候補"
+  "note-color-presets": "グラデーション候補",
+  "select-conversation": "会話を選択",
+  "conversation-untitled": "{0} の会話"
 }

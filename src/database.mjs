@@ -24,7 +24,7 @@ const syncLayout = [
 export const SYNC_TABLES = Object.freeze(syncLayout.map(([table]) => table));
 const DATABASE_VERSION = 5;
 const LEGACY_DATABASE_VERSION = 3;
-export const CHANNEL_DETAILS = 100;
+export const CHANNEL_DETAILS = 1000;
 const PRUNE_BATCH = 128;
 const PRUNE_CHECKPOINT_BATCHES = 16;
 const MAIN_DATABASE = 'tpslugin.db';
@@ -488,6 +488,11 @@ export function createSchema(main, initialize) {
         PRIMARY KEY (kind, day, at, project, provider, model)
       ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS buckets_device_day ON buckets(kind, project, day);
+      CREATE TABLE IF NOT EXISTS session_parents (
+        session TEXT PRIMARY KEY,
+        parent TEXT NOT NULL
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS session_parents_parent ON session_parents(parent);
     `);
     const migrated = createRequestStore(main);
     initialize?.();
@@ -511,10 +516,14 @@ const usageQueries = {
   requestState: 'SELECT seen_day AS day, detail_day IS NOT NULL AS present FROM request_rows WHERE id=?',
   channelByCwd: `SELECT id, channel_at AS at, record FROM request_rows
     WHERE cwd_id = (SELECT key_id FROM channel_keys WHERE value=?) AND detail_day IS NOT NULL
-    ORDER BY channel_at DESC, id LIMIT 100`,
+    ORDER BY channel_at DESC, id LIMIT ${CHANNEL_DETAILS}`,
   channelBySession: `SELECT id, channel_at AS at, record FROM request_rows
     WHERE session_id = (SELECT key_id FROM channel_keys WHERE value=?) AND detail_day IS NOT NULL
-    ORDER BY channel_at DESC, id LIMIT 100`,
+    ORDER BY channel_at DESC, id LIMIT ${CHANNEL_DETAILS}`,
+  saveSessionParent: `INSERT INTO session_parents(session, parent) VALUES (?, ?)
+    ON CONFLICT(session) DO UPDATE SET parent=excluded.parent WHERE parent IS NOT excluded.parent`,
+  childSessions: 'SELECT session FROM session_parents WHERE parent = ?',
+  retireSessionParents: 'DELETE FROM session_parents WHERE session >= ? AND session < ?',
   bucket: 'SELECT counters FROM buckets WHERE kind=? AND day=? AND at=? AND project=? AND provider=? AND model=?',
   saveBucket: 'INSERT OR REPLACE INTO buckets VALUES (?, ?, ?, ?, ?, ?, ?)',
   deleteBucket: 'DELETE FROM buckets WHERE kind=? AND day=? AND at=? AND project=? AND provider=? AND model=?'
@@ -713,6 +722,10 @@ function initializeDatabase(main, guid, timeZone, now, owner, revisionFloor, min
     const [id, day, at, body] = row;
     const cwd = scoped(prefix, normalizeComparePath(record.cwd, platform));
     const session = scoped(prefix, sessionKey(record));
+    const parentSession = typeof record.parentSessionId === 'string' && record.parentSessionId
+      ? scoped(prefix, sessionKey({ provider: record.provider, sessionId: record.parentSessionId }))
+      : null;
+    if (session && parentSession && parentSession !== session) m.saveSessionParent.run(session, parentSession);
     activeTransaction.channel = writeRequest(id, remember ? day : null, day, at, body, cwd, session, activeTransaction.channel);
     if (!change || activeTransaction.fullSync) return;
     // Stop retaining duplicate payloads as soon as this commit cannot fit in the
@@ -805,12 +818,40 @@ function initializeDatabase(main, guid, timeZone, now, owner, revisionFloor, min
     return dataChanged;
   }
 
+  function expandSessionKeys(sessions, prefix = '') {
+    const keys = new Set();
+    const queue = [];
+    for (const item of Array.isArray(sessions) ? sessions : []) {
+      const raw = item ? sessionKey(item) : null;
+      if (!raw) continue;
+      const key = scoped(prefix, raw);
+      if (!keys.has(key)) {
+        keys.add(key);
+        queue.push(key);
+      }
+    }
+    while (queue.length && keys.size < 256) {
+      const parent = queue.shift();
+      for (const row of m.childSessions.all(parent)) {
+        if (!keys.has(row.session)) {
+          keys.add(row.session);
+          queue.push(row.session);
+          if (keys.size >= 256) break;
+        }
+      }
+    }
+    return keys;
+  }
+
   function channelDetails(cwd, sessions, prefix = '') {
     const rows = new Map();
-    if (cwd) for (const row of m.channelByCwd.all(prefix + cwd)) rows.set(row.id, row);
-    const keys = new Set(sessions.map(sessionKey).filter(Boolean));
-    for (const key of keys) for (const row of m.channelBySession.all(prefix + key)) rows.set(row.id, row);
-    return [...rows.values()].sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1)).slice(0, 100)
+    const keys = expandSessionKeys(sessions, prefix);
+    if (keys.size > 0) {
+      for (const key of keys) for (const row of m.channelBySession.all(key)) rows.set(row.id, row);
+    } else if (cwd) {
+      for (const row of m.channelByCwd.all(prefix + cwd)) rows.set(row.id, row);
+    }
+    return [...rows.values()].sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1)).slice(0, CHANNEL_DETAILS)
       .map(row => JSON.parse(row.record));
   }
 
@@ -1004,7 +1045,8 @@ function pluginDatabaseViews(main, m, db, ops) {
     const next = { platform, timeZone: calendarFor(timeZone).timeZone };
     ops.runChangeTransaction(change => {
       // Clear any leftover rows from an interrupted full import before registering the device.
-      const removed = retireBuckets.run(...limits).changes + retireRequests.run(...limits).changes + retireCursors.run(...limits).changes;
+      const removed = retireBuckets.run(...limits).changes + retireRequests.run(...limits).changes +
+        m.retireSessionParents.run(...limits).changes + retireCursors.run(...limits).changes;
       if (removed) change.retires.push(guid);
       db.saveSetting('sources', { ...Object.fromEntries(sources), [guid]: next });
       return true;
@@ -1048,6 +1090,7 @@ function pluginDatabaseViews(main, m, db, ops) {
     ops.runChangeTransaction(change => {
       retireBuckets.run(...limits);
       retireRequests.run(...limits);
+      m.retireSessionParents.run(...limits);
       retireCursors.run(...limits);
       deleteSetting.run('published:' + guid);
       deleteSetting.run('account:' + guid);
@@ -1096,6 +1139,7 @@ function pluginDatabaseViews(main, m, db, ops) {
       ops.runChangeTransaction(() => {
         retireBuckets.run(...limits);
         retireRequests.run(...limits);
+        m.retireSessionParents.run(...limits);
         retireCursors.run(...limits);
         for (const { id, day } of seenRows.iterate()) m.remember.run(prefix + id, day);
         for (const { id, day, at, record } of detailsRows.iterate()) {
@@ -1325,7 +1369,8 @@ function pluginDatabaseViews(main, m, db, ops) {
     if (sources.has(guid) || activeFullImports.has(guid)) return false;
     const limits = range(guid);
     ops.runChangeTransaction(change => {
-      const removed = retireBuckets.run(...limits).changes + retireRequests.run(...limits).changes + retireCursors.run(...limits).changes;
+      const removed = retireBuckets.run(...limits).changes + retireRequests.run(...limits).changes +
+        m.retireSessionParents.run(...limits).changes + retireCursors.run(...limits).changes;
       if (!removed) return false;
       change.retires.push(guid);
       return true;
