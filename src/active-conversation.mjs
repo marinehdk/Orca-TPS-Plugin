@@ -1,6 +1,9 @@
 import { defaultRoots, isSessionHarness } from './harnesses.mjs';
+import { createLocalTitleResolver, isGenericTitle } from './session-titles.mjs';
 import { open } from 'node:fs/promises';
 import path from 'node:path';
+
+export { isGenericTitle };
 
 const PROFILE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const REMOTE_HOST = /^(?:runtime|ssh):[^\s]+$/;
@@ -67,18 +70,6 @@ function isAbsoluteWorkspacePath(rawPath, remote, platform) {
   return (platform === 'win32' ? path.win32 : path.posix).isAbsolute(value);
 }
 
-function isGenericTitle(title, { provider, sessionId, workspaceName, displayName } = {}) {
-  if (!title) return true;
-  if (sessionId && title === sessionId) return true;
-  const lower = title.toLowerCase();
-  if (provider && lower === provider.toLowerCase()) return true;
-  const ws = trimmedText(workspaceName);
-  if (ws && lower === ws.toLowerCase()) return true;
-  const disp = trimmedText(displayName);
-  if (disp && lower === disp.toLowerCase()) return true;
-  return false;
-}
-
 function needsSessionTitle(item, workspace, context) {
   const sessionId = text(item?.sessionId);
   if (!providerName(item?.agent) || !sessionId || sessionId.length > 512) return false;
@@ -91,14 +82,15 @@ function needsSessionTitle(item, workspace, context) {
   });
 }
 
-function buildHistoryMap(historySessions) {
+function buildHistoryMap(historySessions, { workspaceName, displayName } = {}) {
   const byKey = new Map();
   for (const item of list(historySessions)) {
     const provider = providerName(item?.agent);
     const sessionId = text(item?.sessionId);
     if (!provider || !sessionId || sessionId.length > 512) continue;
     const title = trimmedText(item?.title);
-    const cleanTitle = title && title !== sessionId ? title : null;
+    const cleanTitle = title && !isGenericTitle(title, { provider, sessionId, workspaceName, displayName })
+      ? title : null;
     const key = `${provider}:${sessionId}`;
     if (!byKey.has(key) || (!byKey.get(key).title && cleanTitle)) {
       byKey.set(key, { title: cleanTitle });
@@ -129,8 +121,8 @@ function sortHostSessions(sessions) {
     .map(({ session }) => session);
 }
 
-function normalizeHostAgents(agents, { workspaceName, displayName, historySessions } = {}) {
-  const history = buildHistoryMap(historySessions);
+function normalizeHostAgents(agents, { workspaceName, displayName, historySessions, localTitles } = {}) {
+  const history = buildHistoryMap(historySessions, { workspaceName, displayName });
   const byKey = new Map();
   for (const item of list(agents)) {
     const provider = providerName(item?.agent);
@@ -142,12 +134,13 @@ function normalizeHostAgents(agents, { workspaceName, displayName, historySessio
       ? item.stateStartedAt : null;
     const rawTaskTitle = trimmedText(item?.task?.title) ?? trimmedText(item?.taskTitle);
     const taskTitle = rawTaskTitle && rawTaskTitle !== sessionId ? rawTaskTitle : null;
+    const titleCtx = { provider, sessionId, workspaceName, displayName };
     const rawTitle = trimmedText(item?.title);
+    const agentTitle = rawTitle && !isGenericTitle(rawTitle, titleCtx) ? rawTitle : null;
     const historyTitle = history.get(key)?.title ?? null;
-    let title = rawTitle && rawTitle !== sessionId ? rawTitle : null;
-    if (historyTitle && isGenericTitle(title, { provider, sessionId, workspaceName, displayName })) {
-      title = historyTitle;
-    }
+    const rawLocalTitle = trimmedText(localTitles?.get?.(key));
+    const localTitle = rawLocalTitle && !isGenericTitle(rawLocalTitle, titleCtx) ? rawLocalTitle : null;
+    const fallbackTitle = historyTitle ?? localTitle ?? null;
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, {
@@ -156,7 +149,8 @@ function normalizeHostAgents(agents, { workspaceName, displayName, historySessio
         sessionId,
         state,
         stateStartedAt,
-        title,
+        agentTitle,
+        fallbackTitle,
         taskTitle
       });
     } else {
@@ -165,12 +159,14 @@ function normalizeHostAgents(agents, { workspaceName, displayName, historySessio
         existing.stateStartedAt = stateStartedAt;
       }
       if (!existing.taskTitle && taskTitle) existing.taskTitle = taskTitle;
-      if ((!existing.title || isGenericTitle(existing.title, { provider, sessionId, workspaceName, displayName })) && title) {
-        existing.title = title;
-      }
+      if (!existing.agentTitle && agentTitle) existing.agentTitle = agentTitle;
+      if (!existing.fallbackTitle && fallbackTitle) existing.fallbackTitle = fallbackTitle;
     }
   }
-  return sortHostSessions([...byKey.values()]);
+  return sortHostSessions([...byKey.values()].map(({ agentTitle, fallbackTitle, ...session }) => ({
+    ...session,
+    title: agentTitle ?? fallbackTitle ?? null
+  })));
 }
 
 function buildWorkspaceTarget(workspace, sessions, { fallbackTitle, platform }) {
@@ -208,7 +204,9 @@ function indexWorkspaces(rows) {
 /**
  * Pure Host-API channel selection using workspace.readContext, workspace.list, and agents.list.
  */
-export function selectHostConversation({ context, workspaces, agentsByWorkspace = new Map(), sessionsByWorkspace = new Map() }, {
+export function selectHostConversation({
+  context, workspaces, agentsByWorkspace = new Map(), sessionsByWorkspace = new Map(), localTitles = new Map()
+}, {
   includeRemote = false, includeOpen = true, platform = process.platform
 } = {}) {
   const rows = list(workspaces);
@@ -223,7 +221,8 @@ export function selectHostConversation({ context, workspaces, agentsByWorkspace 
       if (hostId !== 'local' && (!includeRemote || !REMOTE_HOST.test(hostId))) continue;
       const target = buildWorkspaceTarget(row, normalizeHostAgents(agentsByWorkspace.get(row.id), {
         workspaceName: row?.name,
-        historySessions: sessionsByWorkspace.get(row.id)
+        historySessions: sessionsByWorkspace.get(row.id),
+        localTitles
       }), { platform });
       if (target) openTargets.push(target);
     }
@@ -244,7 +243,8 @@ export function selectHostConversation({ context, workspaces, agentsByWorkspace 
   const sessions = normalizeHostAgents(agentsByWorkspace.get(focused.id) ?? agentsByWorkspace.get(focusedId), {
     workspaceName: focused.name,
     displayName: context?.displayName,
-    historySessions: sessionsByWorkspace.get(focused.id) ?? sessionsByWorkspace.get(focusedId)
+    historySessions: sessionsByWorkspace.get(focused.id) ?? sessionsByWorkspace.get(focusedId),
+    localTitles
   });
   const target = buildWorkspaceTarget(focused, sessions, { fallbackTitle: context?.displayName, platform });
   if (!target) return { ...empty('notice.empty-channel-requests'), ...(openTargets ? { openTargets } : {}) };
@@ -258,7 +258,8 @@ export function selectHostConversation({ context, workspaces, agentsByWorkspace 
  * Never reads Orca's private profile-state.db.
  */
 export function createHostConversationReader(orca, {
-  includeRemote = () => false, includeOpen = true, listRemoteWorkspaces, platform = process.platform
+  includeRemote = () => false, includeOpen = true, listRemoteWorkspaces, platform = process.platform,
+  roots, includeDefaults = true, userDataPath, home, env, resolveLocalTitles
 } = {}) {
   const host = orca?.host;
   const hasMethod = name => Boolean(host?.call) && (!host.has || host.has(name));
@@ -266,6 +267,9 @@ export function createHostConversationReader(orca, {
     hasMethod('workspace.readContext') && hasMethod('workspace.list');
   const canReadAgents = () => Boolean(orca?.grantedCapabilities?.includes('agent:read')) && hasMethod('agents.list');
   const canReadAgentSessions = () => Boolean(orca?.grantedCapabilities?.includes('agent:read')) && hasMethod('agent.listSessions');
+  const localTitleLookup = resolveLocalTitles ?? createLocalTitleResolver({
+    roots, includeDefaults, userDataPath, home, env, platform
+  });
   let cachedContext;
   let hasCachedContext = false;
 
@@ -324,15 +328,33 @@ export function createHostConversationReader(orca, {
       const focusedRow = focusedId ? byId.get(focusedId) : null;
       const agentsByWorkspace = new Map();
       const sessionsByWorkspace = new Map();
+      const localTitles = new Map();
       const queries = [];
       let focusedQuery = null;
       if (focusedRow) {
         const fetchFocused = focusedRow.paired ? listFocusedAgents() : listAgents(focusedRow.id);
         focusedQuery = fetchFocused.then(async agents => {
           agentsByWorkspace.set(focusedRow.id, agents);
-          if (!focusedRow.paired && canReadAgentSessions() &&
-              agents.some(item => needsSessionTitle(item, focusedRow, context))) {
-            sessionsByWorkspace.set(focusedRow.id, await listSessions(focusedRow.id));
+          if (!focusedRow.paired && agents.some(item => needsSessionTitle(item, focusedRow, context))) {
+            let historySessions = [];
+            if (canReadAgentSessions()) {
+              historySessions = await listSessions(focusedRow.id);
+              sessionsByWorkspace.set(focusedRow.id, historySessions);
+            }
+            const historyMap = buildHistoryMap(historySessions, {
+              workspaceName: focusedRow.name,
+              displayName: context?.displayName
+            });
+            const missingLocal = agents.filter(item => {
+              if (!needsSessionTitle(item, focusedRow, context)) return false;
+              const provider = providerName(item?.agent);
+              const sessionId = text(item?.sessionId);
+              return !historyMap.get(`${provider}:${sessionId}`)?.title;
+            });
+            if (missingLocal.length) {
+              const resolved = await localTitleLookup(missingLocal).catch(() => new Map());
+              for (const [k, v] of resolved) localTitles.set(k, v);
+            }
           }
         });
         queries.push(focusedQuery);
@@ -348,7 +370,7 @@ export function createHostConversationReader(orca, {
         }
       }
       await Promise.all(queries);
-      return selectHostConversation({ context, workspaces, agentsByWorkspace, sessionsByWorkspace }, {
+      return selectHostConversation({ context, workspaces, agentsByWorkspace, sessionsByWorkspace, localTitles }, {
         includeRemote: allowRemote, includeOpen, platform
       });
     } catch {

@@ -1,6 +1,7 @@
 import { sourceMessage, sourceNotice } from './locales.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { harnessFamily } from './harnesses.mjs';
+import { isGenericTitle } from './session-titles.mjs';
 import { countUsageRecord, emptyUsageCounters, usageCounterTokens, USAGE_COUNTER, isUsageTime } from './leaderboard_stats.mjs';
 
 export const CHANNEL_RESETS_KEY = 'tps:channel-resets';
@@ -176,8 +177,10 @@ export function createTpsController(orca, {
   const registrations = [];
 
   function conversationLabel(session) {
-    const raw = cleanText(session.taskTitle || session.title, 120).trim();
-    if (raw && raw !== session.sessionId) return raw;
+    const taskTitle = cleanText(session.taskTitle, 120).trim();
+    if (taskTitle && taskTitle !== session.sessionId) return taskTitle;
+    const raw = cleanText(session.title, 120).trim();
+    if (raw && !isGenericTitle(raw, { provider: session.provider, sessionId: session.sessionId })) return raw;
     const agent = AGENT_DISPLAY_NAMES[session.provider] || AGENT_DISPLAY_NAMES[harnessFamily(session.provider)] || session.provider || '';
     const fallback = agent ? cleanText(t('conversation-untitled', agent), 120).trim() : '';
     return fallback || cleanText(t('current-conversation'), 120);

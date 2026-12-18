@@ -433,9 +433,9 @@
     .panel-tab { overflow-wrap: anywhere; }
     #current-data { display: grid; grid-template: auto minmax(96px, 1fr) / minmax(0, 1fr); min-block-size: 0; }
     .channel-summary { padding: 8px 14px 10px; container-type: inline-size; }
-    .channel-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .channel-title { position: relative; min-width: 0; }
-    .channel-heading h2 { margin: 0; font-size: 14px; font-weight: 750; line-height: 1.5; overflow-wrap: anywhere; }
+    .channel-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+    .channel-title { position: relative; flex: none; min-width: 0; }
+    .channel-heading h2 { margin: 0; font-size: 14px; font-weight: 750; line-height: 1.5; white-space: nowrap; }
     .channel-heading h2:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
     .channel-title .panel-header {
       position: absolute; z-index: 2; top: calc(100% + 5px); inset-inline-start: 0;
@@ -448,16 +448,26 @@
       max-width: 48%; min-height: 27px; padding: 4px 9px; border-radius: 9px;
       font-size: 12px; overflow-wrap: anywhere;
     }
-    .channel-session-row { margin-top: 6px; min-width: 0; }
     .channel-session-select {
-      display: block; width: 100%; min-width: 0; height: 26px; padding: 2px 8px;
-      border: 1px solid var(--line); border-radius: 8px;
-      background: color-mix(in srgb, var(--page) 68%, var(--surface));
-      color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.3;
+      flex: 1 1 auto; min-width: 0; width: auto; max-width: 240px; height: 27px;
+      padding: 0 22px 0 9px;
+      border: 1px solid var(--line); border-radius: 9px;
+      background-color: var(--surface);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238e8e93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 7px center;
+      background-size: 11px 11px;
+      appearance: none; -webkit-appearance: none;
+      color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; line-height: 25px;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+      transition: border-color .15s ease, background-color .15s ease;
+    }
+    html[dir="rtl"] .channel-session-select {
+      padding: 0 9px 0 22px;
+      background-position: left 7px center;
     }
     .channel-session-select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); }
-    .channel-session-select:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+    .channel-session-select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
     .channel-session-select:disabled { opacity: .65; cursor: default; }
     #current-data .war-totals {
       grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0;
@@ -1615,8 +1625,8 @@
       & .title-bar { min-height: 28px; }
       & .panel-logo { width: 24px; height: 24px; }
       & .panel-title-link { font-size: 15px; }
-      & .channel-session-row { margin-top: 4px; }
-      & .channel-session-select { height: 24px; padding: 1px 6px; font-size: 11px; border-radius: 7px; }
+      & .channel-heading { gap: 6px; }
+      & .channel-session-select { height: 25px; padding-inline: 7px 20px; font-size: 11.5px; line-height: 23px; border-radius: 8px; }
       & .identity { row-gap: 0; }
       & :is(.model, .ladder-name, .ladder-total, .war-model, .war-amount, .rank-tps) { font-size: 13px; }
       & .metric-value:not(.is-long, .is-very-long) { font-size: 13px; }
@@ -2181,15 +2191,13 @@
               </p>
             </div>
           </div>
+          <select class="channel-session-select" id="channel-conversation" data-i18n-aria-label="select-conversation" hidden></select>
           <button type="button" class="refresh" id="channel-clear" data-i18n-title="clear-channel" disabled>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7"/>
             </svg>
             <span data-i18n="channel-reset"></span>
           </button>
-        </div>
-        <div class="channel-session-row" id="channel-session-row" hidden>
-          <select class="channel-session-select" id="channel-conversation" data-i18n-aria-label="select-conversation"></select>
         </div>
         <div class="war-totals">
           <div class="war-stat" data-i18n-title="total-usage">
@@ -2696,7 +2704,7 @@
     (() => {
       'use strict';
       const ui = Object.fromEntries(['current-data', 'current-scroll', 'updated-wrap', 'updated-icon', 'updated', 'error', 'warnings',
-        'channel-session-row', 'channel-conversation', 'channel-clear', 'channel-tokens', 'channel-duration', 'channel-tps', 'channel-tps-unit', 'channel-hit-rate',
+        'channel-conversation', 'channel-clear', 'channel-tokens', 'channel-duration', 'channel-tps', 'channel-tps-unit', 'channel-hit-rate',
         'loading', 'records', 'empty', 'empty-text', 'record-template'].map(id => [id, byId(id)]));
       const views = [...byId('panel-tabs').children];
       const lifetime = new AbortController(), listen = { signal: lifetime.signal };
@@ -3416,7 +3424,7 @@
         ui['current-data'].setAttribute('aria-busy', String(working));
         const conversations = Array.isArray(current?.conversations) ? current.conversations : [];
         const showConversations = conversations.length > 1;
-        ui['channel-session-row'].hidden = !showConversations;
+        ui['channel-conversation'].hidden = !showConversations;
         if (showConversations) {
           const selectedConv = current?.selectedConversationId || conversations.find(item => item.selected)?.id || conversations[0]?.id || '';
           const convSig = JSON.stringify(conversations.map(({ id, title }) => [id, title]));
