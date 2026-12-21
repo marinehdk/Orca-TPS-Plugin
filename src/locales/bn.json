@@ -101,7 +101,7 @@
   "channel-reset": "রিসেট",
   "channel-duration": "মোট সময়",
   "channel-hit-rate": "ক্যাশে হিটের গড় হার",
-  "channel-average": "গড় গতি",
+  "channel-average": "প্রতি অনুরোধে গড় গতি",
   "channel-clear-failed": "পরিসংখ্যান মোছা যায়নি। আবার চেষ্টা করুন।",
   "current-conversation": "বর্তমান কথোপকথন",
   "updating-stats": "পরিসংখ্যান আপডেট হচ্ছে…",

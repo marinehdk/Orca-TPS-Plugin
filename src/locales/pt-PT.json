@@ -101,7 +101,7 @@
   "channel-reset": "Repor",
   "channel-duration": "Tempo total",
   "channel-hit-rate": "Taxa média de acertos da cache",
-  "channel-average": "Velocidade média",
+  "channel-average": "Velocidade média por pedido",
   "channel-clear-failed": "Não foi possível repor as estatísticas. Tente novamente.",
   "current-conversation": "Conversa atual",
   "updating-stats": "A atualizar estatísticas…",

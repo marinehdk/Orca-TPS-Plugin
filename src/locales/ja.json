@@ -101,7 +101,7 @@
   "channel-reset": "リセット",
   "channel-duration": "合計時間",
   "channel-hit-rate": "平均キャッシュヒット率",
-  "channel-average": "平均速度",
+  "channel-average": "1リクエストあたりの平均速度",
   "channel-clear-failed": "統計をクリアできませんでした。もう一度お試しください。",
   "current-conversation": "現在の会話",
   "updating-stats": "統計を更新中…",

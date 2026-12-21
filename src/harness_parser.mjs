@@ -46,7 +46,7 @@ function timestamp(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function makeRecord(provider, { id, sessionId, cwd, completedAt, model, input, output, cacheRead, cacheWrite,
+export function makeRecord(provider, { id, sessionId, cwd, completedAt, model, input, output, cacheRead, cacheWrite,
   duration, firstToken }) {
   const freshInputTokens = token(input), outputTokens = token(output);
   const cacheReadTokens = token(cacheRead), cacheCreationTokens = token(cacheWrite);
@@ -55,7 +55,7 @@ function makeRecord(provider, { id, sessionId, cwd, completedAt, model, input, o
   const firstTokenMs = durationMs > 0 && firstToken > 0 && firstToken < durationMs ? Math.round(firstToken) : null;
   const dataSource = `${provider}_session`;
   const { tokensPerSecond, isEstimatedSpeed } = computeSpeedMetrics({
-    outputTokens, durationMs, firstTokenMs, dataSource: firstTokenMs === null ? dataSource : 'proxy'
+    outputTokens, durationMs, firstTokenMs, dataSource
   });
   return { id, provider, sessionId: string(sessionId), cwd: string(cwd), completedAt, model: string(model) ?? 'unknown',
     freshInputTokens, outputTokens, cacheReadTokens, cacheCreationTokens,
@@ -131,14 +131,15 @@ async function fileUnit(provider, file, cutoff, read, { companions = [], databas
   const snapshot = async () => Promise.all([file, ...companions].map(metadata));
   const before = await snapshot();
   if (!before[0]?.isFile() || (!database && Number(before[0].mtimeMs) + 1000 < cutoff)) return null;
-  const stamp = before.map(version).join('|');
+  const contentStamp = before.map(version).join('|');
+  const stamp = `${contentStamp}|speed2`;
   return {
     key: `harness:${provider}:${sha(file)}`,
     stamp,
     async read() {
       const result = await read(file, Number(before[0].size));
       const after = await snapshot();
-      const unchanged = stamp === after.map(version).join('|');
+      const unchanged = contentStamp === after.map(version).join('|');
       const stalePartial = unchanged && Number.isFinite(Number(before[0].mtimeMs)) &&
         Date.now() - Number(before[0].mtimeMs) >= PARTIAL_TAIL_GRACE_MS;
       return {
@@ -1697,7 +1698,7 @@ async function antigravityUsageUnits(brainRoot, cutoffMs, onUnavailable) {
     units.push({
       key: identity(`antigravity|${transcript}`),
       sessionId: entry.name,
-      stamp: `${metadata.size}:${metadata.mtimeMs}:${await antigravityNativeStamp(transcript)}:v3`,
+      stamp: `${metadata.size}:${metadata.mtimeMs}:${await antigravityNativeStamp(transcript)}:v4`,
       bytes: metadata.size,
       mtimeMs: metadata.mtimeMs,
       read: () => readAntigravityUsage(transcript, entry.name)
@@ -1776,8 +1777,9 @@ export async function discoverUsageUnits(cutoffMs, options = {}) {
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const millisecondTimestamp = value => epochMilliseconds(value, 'milliseconds');
 
-export const SPEED_MIN_OUTPUT_TOKENS = 1;
-export const SPEED_MIN_GENERATION_MS = 1;
+export const SPEED_MIN_OUTPUT_TOKENS = 100;
+export const SPEED_MIN_GENERATION_MS = 100;
+export const SPEED_MAX_PROXY_TPS = 10_000;
 export const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS = 1;
 export const SPEED_ESTIMATE_MIN_DURATION_MS = 1;
 export const MIN_PLAUSIBLE_LATENCY_MS = 100;
@@ -1807,18 +1809,15 @@ export function isSessionLogSource(dataSource) {
   return typeof dataSource === 'string' && dataSource.length > 0 && dataSource !== 'proxy';
 }
 
-export function computeSpeedMetrics({
-  outputTokens, durationMs, firstTokenMs = null, dataSource = 'session_log',
-  exactTiming = !isSessionLogSource(dataSource)
-}) {
+export function computeSpeedMetrics({ outputTokens, durationMs, firstTokenMs = null, dataSource = 'session_log' }) {
   const output = count(outputTokens);
   const latency = count(durationMs);
   const firstToken = count(firstTokenMs);
   const generationMs = latency !== null && firstToken !== null && latency > firstToken ? latency - firstToken : null;
-  if (exactTiming) {
+  if (!isSessionLogSource(dataSource)) {
     if (output !== null && output >= SPEED_MIN_OUTPUT_TOKENS && generationMs !== null && generationMs >= SPEED_MIN_GENERATION_MS) {
       const tps = output / (generationMs / 1000);
-      if (Number.isFinite(tps) && tps > 0) {
+      if (Number.isFinite(tps) && tps > 0 && tps <= SPEED_MAX_PROXY_TPS) {
         return { tokensPerSecond: tps, isEstimatedSpeed: false, generationMs };
       }
     }
@@ -1853,7 +1852,7 @@ function computeCacheHitRate(inputTokens, cacheReadTokens, cacheCreationTokens, 
 function buildRecord({
   id, rawId = null, completedAt, createdAtSec = null, dataSource,
   inputTokens = 0, cacheReadTokens = 0, cacheCreationTokens = 0, cacheInclusive = false,
-  outputTokens, durationMs, firstTokenMs = null, model = null, isSubagent = false, exactTiming
+  outputTokens, durationMs, firstTokenMs = null, model = null, isSubagent = false
 }) {
   if (!Number.isFinite(completedAt)) return null;
   const inTok = count(inputTokens) ?? 0;
@@ -1866,8 +1865,7 @@ function buildRecord({
   const validFirstToken = validDuration !== null && count(firstTokenMs) !== null && firstTokenMs > 0 && firstTokenMs <= validDuration
     ? count(firstTokenMs) : null;
   const speed = computeSpeedMetrics({
-    outputTokens: outTok, durationMs: validDuration, firstTokenMs: validFirstToken, dataSource,
-    ...(exactTiming === undefined ? {} : { exactTiming })
+    outputTokens: outTok, durationMs: validDuration, firstTokenMs: validFirstToken, dataSource
   });
   const cacheHitRate = computeCacheHitRate(inTok, readTok, writeTok, cacheInclusive);
   const sec = Number.isFinite(createdAtSec) ? Math.floor(createdAtSec) : Math.floor(completedAt / 1000);
@@ -2597,8 +2595,8 @@ function modelSelectionFrom(content) {
 }
 
 /**
- * Per model-response step, from Antigravity's native store: the request's own start, its model ID, and exact
- * timing. Latency is the first-token wait plus the stream time, both written by agy itself to the millisecond.
+ * Per model-response step, from Antigravity's native store: the request's own start, its model ID, and native
+ * millisecond timing. Latency is the first-token wait plus the stream time, both written by agy itself.
  * `steps` are { idx, metadata, step_type? } rows; `generations` maps a generation index to its metadata bytes.
  */
 export function antigravityNativeTimings(steps, generations) {
@@ -2643,7 +2641,6 @@ function createAntigravityParser({ limit = 100 } = {}) {
     // Model priority: the generation's own display name, then the latest selection, then the bare family name.
     const model = timing?.model ?? step.selectedModel ?? timing?.baseModel ?? null;
     const hasLatency = timing?.latencyMs != null;
-    const exactTiming = hasLatency && timing.firstTokenMs > 0 && timing.latencyMs > timing.firstTokenMs;
     return buildRecord({
       id: `antigravity_session:${stepIndex}`,
       rawId: String(stepIndex),
@@ -2657,8 +2654,7 @@ function createAntigravityParser({ limit = 100 } = {}) {
       outputTokens: step.outputTokens ?? 0,
       durationMs: hasLatency ? timing.latencyMs : null,
       firstTokenMs: timing?.firstTokenMs ?? null,
-      model,
-      exactTiming
+      model
     });
   }
   return {

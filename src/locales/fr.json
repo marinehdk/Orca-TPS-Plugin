@@ -101,7 +101,7 @@
   "channel-reset": "Réinitialiser",
   "channel-duration": "Durée totale",
   "channel-hit-rate": "Taux moyen de succès du cache",
-  "channel-average": "Vitesse moyenne",
+  "channel-average": "Vitesse moyenne par requête",
   "channel-clear-failed": "Échec de la réinitialisation. Réessayez.",
   "current-conversation": "Conversation actuelle",
   "updating-stats": "Actualisation des statistiques…",

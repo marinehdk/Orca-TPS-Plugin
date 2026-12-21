@@ -101,7 +101,7 @@
   "channel-reset": "रीसेट करें",
   "channel-duration": "कुल समय",
   "channel-hit-rate": "औसत कैश हिट दर",
-  "channel-average": "औसत गति",
+  "channel-average": "प्रति अनुरोध औसत गति",
   "channel-clear-failed": "आँकड़े साफ़ नहीं हुए। फिर से कोशिश करें।",
   "current-conversation": "मौजूदा बातचीत",
   "updating-stats": "आँकड़े अपडेट हो रहे हैं…",

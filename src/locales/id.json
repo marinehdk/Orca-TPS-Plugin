@@ -101,7 +101,7 @@
   "channel-reset": "Atur ulang",
   "channel-duration": "Total waktu",
   "channel-hit-rate": "Rata-rata rasio hit cache",
-  "channel-average": "Kecepatan rata-rata",
+  "channel-average": "Kecepatan rata-rata per permintaan",
   "channel-clear-failed": "Gagal menghapus statistik. Coba lagi.",
   "current-conversation": "Percakapan saat ini",
   "updating-stats": "Memperbarui statistik…",

@@ -101,7 +101,7 @@
   "channel-reset": "إعادة ضبط",
   "channel-duration": "الوقت الإجمالي",
   "channel-hit-rate": "متوسط معدل إصابة ذاكرة التخزين المؤقت",
-  "channel-average": "متوسط السرعة",
+  "channel-average": "متوسط السرعة لكل طلب",
   "channel-clear-failed": "تعذّر مسح الإحصاءات. أعد المحاولة.",
   "current-conversation": "المحادثة الحالية",
   "updating-stats": "جارٍ تحديث الإحصاءات…",

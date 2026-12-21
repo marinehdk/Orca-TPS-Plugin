@@ -2182,6 +2182,10 @@ function recordRichness(record) {
     (record.cwd ? 1 : 0);
 }
 
+function isSessionLogRecord(record) {
+  return typeof record.dataSource === 'string' && record.dataSource.length > 0 && record.dataSource !== 'proxy';
+}
+
 function shouldReplaceRecord(prior, incoming) {
   if (!prior) return true;
   if (incoming.dataSource === 'claude_desktop_ledger' && prior.dataSource === 'claude_desktop_audit') return false;
@@ -2196,6 +2200,7 @@ function shouldReplaceRecord(prior, incoming) {
   const incomingSpeed = Number.isFinite(incoming.tokensPerSecond) && incoming.tokensPerSecond > 0;
   if (priorSpeed !== incomingSpeed) return incomingSpeed;
   if (priorSpeed && incomingSpeed && Boolean(prior.isEstimatedSpeed) !== Boolean(incoming.isEstimatedSpeed)) {
+    if (isSessionLogRecord(prior) && isSessionLogRecord(incoming)) return Boolean(incoming.isEstimatedSpeed);
     return !incoming.isEstimatedSpeed;
   }
   return recordRichness(incoming) > recordRichness(prior);

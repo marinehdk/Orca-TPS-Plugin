@@ -6,8 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- Show per-request speeds whenever output tokens and timing are available instead of hiding short responses behind minimum token-count thresholds. Antigravity native millisecond timings now use exact post-TTFT generation speed; Codex and other log-derived responses keep clearly marked estimates. Requests with no output tokens or no usable timing remain `—`.
-- Keep channel average TPS and request-card speeds on the same per-request values and valid-sample filter.
+- Show per-request speeds whenever output tokens and timing are available instead of hiding short responses behind minimum token-count thresholds. All session-log sources, including Antigravity with native millisecond timings, use the estimated `outputTokens / (durationMs / 1000)` throughput and keep native first-token and duration precision; only proxy data uses exact post-TTFT generation speed. Proxy speeds require at least 100 output tokens, a 100 ms post-TTFT window, and at most 10,000 tokens/s to reject short bursts. Requests with no output tokens or no usable timing remain `—`.
+- Keep channel average TPS and request-card speeds on the same valid per-request values. Average speed is the arithmetic mean of per-request estimated speeds, not total output tokens divided by total time.
+- Fixed legacy exact session-log speed records refreshing to estimated speeds after rescan and sync merge, while proxy exact speeds remain preferred.
 
 ## [1.7.3] - 2026-12-14
 

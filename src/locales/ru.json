@@ -101,7 +101,7 @@
   "channel-reset": "Сбросить",
   "channel-duration": "Общее время",
   "channel-hit-rate": "Средняя доля попаданий в кеш",
-  "channel-average": "Средняя скорость",
+  "channel-average": "Средняя скорость на запрос",
   "channel-clear-failed": "Не удалось сбросить статистику. Повторите попытку.",
   "current-conversation": "Текущий диалог",
   "updating-stats": "Обновляем статистику…",

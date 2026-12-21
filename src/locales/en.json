@@ -101,7 +101,7 @@
   "channel-reset": "Reset",
   "channel-duration": "Total time",
   "channel-hit-rate": "Average cache hit rate",
-  "channel-average": "Average speed",
+  "channel-average": "Average per-request speed",
   "channel-clear-failed": "Couldn’t clear stats. Try again.",
   "current-conversation": "Current conversation",
   "updating-stats": "Updating stats…",

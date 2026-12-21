@@ -101,7 +101,7 @@
   "channel-reset": "重置",
   "channel-duration": "总耗时",
   "channel-hit-rate": "平均命中率",
-  "channel-average": "均速",
+  "channel-average": "平均单请求速度",
   "channel-clear-failed": "清除失败，请重试。",
   "current-conversation": "当前对话",
   "updating-stats": "正在更新统计…",

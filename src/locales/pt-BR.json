@@ -101,7 +101,7 @@
   "channel-reset": "Zerar",
   "channel-duration": "Tempo total",
   "channel-hit-rate": "Taxa média de acertos do cache",
-  "channel-average": "Velocidade média",
+  "channel-average": "Velocidade média por solicitação",
   "channel-clear-failed": "Não foi possível zerar as estatísticas. Tente novamente.",
   "current-conversation": "Conversa atual",
   "updating-stats": "Atualizando estatísticas…",

@@ -101,7 +101,7 @@
   "channel-reset": "Zurücksetzen",
   "channel-duration": "Gesamtdauer",
   "channel-hit-rate": "Durchschnittliche Cache-Trefferquote",
-  "channel-average": "Durchschnittsgeschwindigkeit",
+  "channel-average": "Durchschnittliche Geschwindigkeit pro Anfrage",
   "channel-clear-failed": "Zurücksetzen fehlgeschlagen. Bitte erneut versuchen.",
   "current-conversation": "Aktuelle Unterhaltung",
   "updating-stats": "Statistik wird aktualisiert…",

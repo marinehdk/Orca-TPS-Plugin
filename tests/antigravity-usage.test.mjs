@@ -186,6 +186,7 @@ test('parses native Antigravity timing and counts a mirrored conversation once',
   const units = await discoverUsageUnits(0, { roots, includeDefaults: false, providers: ['antigravity'] });
   const shared = units.filter(unit => unit.sessionId === 'shared-session');
   assert.equal(shared.length, 1);
+  assert.match(shared[0].stamp, /:v4$/);
 
   const { records } = await shared[0].read();
   assert.equal(records.length, 1);
@@ -197,9 +198,9 @@ test('parses native Antigravity timing and counts a mirrored conversation once',
   assert.equal(records[0].outputTokens, 50);
   assert.equal(records[0].durationMs, 1000);
   assert.equal(records[0].firstTokenMs, 300);
-  assert.equal(records[0].generationMs, 700);
-  assert.equal(records[0].tokensPerSecond, 50 / 0.7);
-  assert.equal(records[0].isEstimatedSpeed, false);
+  assert.equal(records[0].generationMs, null);
+  assert.equal(records[0].tokensPerSecond, 50);
+  assert.equal(records[0].isEstimatedSpeed, true);
   assert.equal(records[0].completedAt, createdMs + 1000);
   assert.equal(records[0].cwd, '/tmp/Maritime');
   assert.equal(records[0].dataSource, 'antigravity_session');
@@ -217,12 +218,13 @@ test('parses native Antigravity timing and counts a mirrored conversation once',
   assert.equal(secondRecords[0].tokensPerSecond, null);
 });
 
-test('same Antigravity conversation computes exact native speeds and keeps missing timing or output N/A', async t => {
+test('same Antigravity conversation estimates total-request speeds and keeps missing timing or output N/A', async t => {
   const home = await temporaryDirectory(t);
   const brain = path.join(home, 'Library', 'Application Support', 'orca', 'agy-sessions', 'mixed-instance', 'brain');
   const sessionId = 'mixed-session';
   const base = Date.UTC(2026, 11, 21, 3, 25, 0);
   const specs = [
+    { step: 80, output: 89, firstTokenMs: 4309, streamMs: 55 },
     { step: 84, output: 680, firstTokenMs: 4952, streamMs: 2183 },
     { step: 88, output: 107, firstTokenMs: 5799, streamMs: 320 },
     { step: 90, output: 179, firstTokenMs: 5525, streamMs: 666 },
@@ -266,11 +268,16 @@ test('same Antigravity conversation computes exact native speeds and keeps missi
     const record = byStep.get(spec.step);
     assert.equal(record.durationMs, spec.firstTokenMs + spec.streamMs);
     assert.equal(record.firstTokenMs, spec.firstTokenMs);
-    assert.equal(record.generationMs, spec.streamMs);
-    assert.equal(record.tokensPerSecond, spec.output / (spec.streamMs / 1000));
-    assert.equal(record.isEstimatedSpeed, false);
+    assert.equal(record.generationMs, null);
+    assert.equal(record.tokensPerSecond, spec.output / (record.durationMs / 1000));
+    assert.equal(record.isEstimatedSpeed, true);
     assert.equal(record.model, 'gemini-hydrogen-high');
   }
+
+  const shortTail = byStep.get(80);
+  assert.equal(shortTail.tokensPerSecond, 89 / 4.364);
+  assert.ok(shortTail.tokensPerSecond < 100, '89 tokens over 55ms of stream tail must not be reported as 1000+ TPS');
+  assert.ok(shortTail.tokensPerSecond > 0);
 
   const missingTiming = byStep.get(101);
   assert.equal(missingTiming.outputTokens, 150);
@@ -283,6 +290,6 @@ test('same Antigravity conversation computes exact native speeds and keeps missi
   assert.equal(missingOutput.outputTokens, 0);
   assert.equal(missingOutput.durationMs, 1500);
   assert.equal(missingOutput.firstTokenMs, 1000);
-  assert.equal(missingOutput.generationMs, 500);
+  assert.equal(missingOutput.generationMs, null);
   assert.equal(missingOutput.tokensPerSecond, null);
 });

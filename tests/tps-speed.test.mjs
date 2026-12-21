@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createChannelCache } from '../src/channel-cache.mjs';
 import { createTpsController, formatSpeedDisplay } from '../src/controller.mjs';
 import { openPluginDatabase } from '../src/database.mjs';
-import { computeSpeedMetrics, parseJsonl } from '../src/harness_parser.mjs';
+import { computeSpeedMetrics, makeRecord, parseJsonl } from '../src/harness_parser.mjs';
 
 const iso = ms => new Date(ms).toISOString();
 
@@ -105,7 +105,7 @@ function codexSpeedRows() {
   ];
 }
 
-test('computeSpeedMetrics uses available timing without token-count gates and keeps true missing values N/A', () => {
+test('computeSpeedMetrics estimates session logs over request duration and keeps proxy exact post-TTFT', () => {
   const codexEstimated = computeSpeedMetrics({
     outputTokens: 45, durationMs: 2539, firstTokenMs: 1800, dataSource: 'codex_session'
   });
@@ -119,20 +119,67 @@ test('computeSpeedMetrics uses available timing without token-count gates and ke
   assert.equal(codexWithoutFirstToken.tokensPerSecond, 45 / 2.539);
   assert.equal(codexWithoutFirstToken.isEstimatedSpeed, true);
 
-  const antigravityExact = computeSpeedMetrics({
+  const antigravityEstimated = computeSpeedMetrics({
     outputTokens: 298, durationMs: 5583, firstTokenMs: 5072,
     dataSource: 'antigravity_session', exactTiming: true
   });
-  assert.equal(antigravityExact.tokensPerSecond, 298 / 0.511);
-  assert.equal(antigravityExact.generationMs, 511);
-  assert.equal(antigravityExact.isEstimatedSpeed, false);
+  assert.equal(antigravityEstimated.tokensPerSecond, 298 / 5.583);
+  assert.equal(antigravityEstimated.generationMs, null);
+  assert.equal(antigravityEstimated.isEstimatedSpeed, true);
 
-  const smallExact = computeSpeedMetrics({
-    outputTokens: 12, durationMs: 500, firstTokenMs: 300,
-    dataSource: 'antigravity_session', exactTiming: true
+  const shortTail = computeSpeedMetrics({
+    outputTokens: 89, durationMs: 4364, firstTokenMs: 4309,
+    dataSource: 'antigravity_session'
   });
-  assert.equal(smallExact.tokensPerSecond, 60);
-  assert.equal(smallExact.generationMs, 200);
+  assert.equal(shortTail.tokensPerSecond, 89 / 4.364);
+  assert.ok(shortTail.tokensPerSecond < 100, '89 tokens over a 55ms tail must not become 1000+ TPS');
+  assert.equal(shortTail.isEstimatedSpeed, true);
+  assert.equal(shortTail.generationMs, null);
+
+  const smallEstimated = computeSpeedMetrics({
+    outputTokens: 12, durationMs: 500, firstTokenMs: 300,
+    dataSource: 'antigravity_session'
+  });
+  assert.equal(smallEstimated.tokensPerSecond, 24);
+  assert.equal(smallEstimated.generationMs, null);
+
+  const nativeFirstTokenSession = computeSpeedMetrics({
+    outputTokens: 50, durationMs: 1000, firstTokenMs: 300, dataSource: 'kimi_session'
+  });
+  assert.equal(nativeFirstTokenSession.tokensPerSecond, 50);
+  assert.equal(nativeFirstTokenSession.isEstimatedSpeed, true);
+
+  const proxyExact = computeSpeedMetrics({
+    outputTokens: 298, durationMs: 5583, firstTokenMs: 5072, dataSource: 'proxy'
+  });
+  assert.equal(proxyExact.tokensPerSecond, 298 / 0.511);
+  assert.equal(proxyExact.generationMs, 511);
+  assert.equal(proxyExact.isEstimatedSpeed, false);
+
+  const proxyShortTail = computeSpeedMetrics({
+    outputTokens: 89, durationMs: 4364, firstTokenMs: 4309, dataSource: 'proxy'
+  });
+  assert.equal(proxyShortTail.tokensPerSecond, null);
+  assert.equal(proxyShortTail.generationMs, 55);
+  assert.equal(proxyShortTail.isEstimatedSpeed, false);
+
+  const proxyShortGeneration = computeSpeedMetrics({
+    outputTokens: 200, durationMs: 1050, firstTokenMs: 1000, dataSource: 'proxy'
+  });
+  assert.equal(proxyShortGeneration.tokensPerSecond, null);
+  assert.equal(proxyShortGeneration.generationMs, 50);
+
+  const proxyBurst = computeSpeedMetrics({
+    outputTokens: 5000, durationMs: 1100, firstTokenMs: 1000, dataSource: 'proxy'
+  });
+  assert.equal(proxyBurst.tokensPerSecond, null);
+  assert.equal(proxyBurst.generationMs, 100);
+
+  const proxyAtGuardBoundary = computeSpeedMetrics({
+    outputTokens: 1000, durationMs: 1100, firstTokenMs: 1000, dataSource: 'proxy'
+  });
+  assert.equal(proxyAtGuardBoundary.tokensPerSecond, 10_000);
+  assert.equal(proxyAtGuardBoundary.isEstimatedSpeed, false);
 
   assert.deepEqual(computeSpeedMetrics({
     outputTokens: 0, durationMs: 2539, dataSource: 'codex_session'
@@ -143,6 +190,19 @@ test('computeSpeedMetrics uses available timing without token-count gates and ke
   assert.deepEqual(computeSpeedMetrics({
     outputTokens: 45, durationMs: 2539, firstTokenMs: null, dataSource: 'proxy'
   }), { tokensPerSecond: null, isEstimatedSpeed: false, generationMs: null });
+});
+
+test('makeRecord keeps non-proxy session logs on the estimated duration formula', () => {
+  const record = makeRecord('kimi', {
+    id: 'kimi:test', sessionId: 's1', cwd: '/repo', completedAt: Date.UTC(2026, 11, 21, 3, 17, 22),
+    model: 'kimi-test', input: 100, output: 89, cacheRead: 0, cacheWrite: 0,
+    duration: 4364, firstToken: 4309
+  });
+  assert.equal(record.dataSource, 'kimi_session');
+  assert.equal(record.durationMs, 4364);
+  assert.equal(record.firstTokenMs, 4309);
+  assert.equal(record.tokensPerSecond, 89 / 4.364);
+  assert.equal(record.isEstimatedSpeed, true);
 });
 
 test('Codex real row shapes keep estimated speeds for short output and partial first-token timing', () => {
@@ -177,9 +237,11 @@ test('channel average uses the same valid per-request speed samples displayed on
   const now = Date.UTC(2026, 11, 21, 4, 0, 0);
   const samples = [
     { provider: 'antigravity', dataSource: 'antigravity_session', outputTokens: 298, durationMs: 5583,
-      firstTokenMs: 5072, generationMs: 511, tokensPerSecond: 298 / 0.511, isEstimatedSpeed: false },
+      firstTokenMs: 5072, generationMs: null, tokensPerSecond: 298 / 5.583, isEstimatedSpeed: true },
     { provider: 'antigravity', dataSource: 'antigravity_session', outputTokens: 173, durationMs: 5516,
-      firstTokenMs: 4779, generationMs: 737, tokensPerSecond: 173 / 0.737, isEstimatedSpeed: false },
+      firstTokenMs: 4779, generationMs: null, tokensPerSecond: 173 / 5.516, isEstimatedSpeed: true },
+    { provider: 'antigravity', dataSource: 'antigravity_session', outputTokens: 89, durationMs: 4364,
+      firstTokenMs: 4309, generationMs: null, tokensPerSecond: 89 / 4.364, isEstimatedSpeed: true },
     { provider: 'codex', dataSource: 'codex_session', outputTokens: 45, durationMs: 2539,
       firstTokenMs: null, generationMs: null, tokensPerSecond: 45 / 2.539, isEstimatedSpeed: true },
     { provider: 'codex', dataSource: 'codex_session', outputTokens: 0, durationMs: null,
@@ -219,11 +281,16 @@ test('channel average uses the same valid per-request speed samples displayed on
   const state = controller.state();
   const displayed = state.records.map(record => record.tokensPerSecond).filter(speed => Number.isFinite(speed) && speed > 0);
   const expected = displayed.reduce((sum, speed) => sum + speed, 0) / displayed.length;
+  const arithmeticMean = (298 / 5.583 + 173 / 5.516 + 89 / 4.364 + 45 / 2.539) / 4;
+  assert.equal(displayed.length, 4);
+  assert.equal(expected, arithmeticMean);
   assert.equal(state.channelStats.requests, records.length);
   assert.equal(state.channelStats.averageTps, expected);
   assert.equal(state.channelStats.estimated, true);
-  assert.equal(formatSpeedDisplay(state.records.find(record => record.provider === 'antigravity' && record.generationMs === 511)),
-    String(Math.round(298 / 0.511)));
+  assert.equal(formatSpeedDisplay(state.records.find(record => record.provider === 'antigravity' && record.outputTokens === 298)),
+    '≈53');
+  assert.equal(formatSpeedDisplay(state.records.find(record => record.provider === 'antigravity' && record.outputTokens === 89)),
+    '≈20');
   assert.equal(formatSpeedDisplay(state.records.find(record => record.provider === 'codex' && record.tokensPerSecond > 0)), '≈18');
   assert.equal(formatSpeedDisplay(state.records.find(record => record.tokensPerSecond === null)), '—');
 });
@@ -255,9 +322,9 @@ test('database and panel cache retain exact, estimated, and N/A speed boundaries
       outputTokens: 298,
       durationMs: 5583,
       firstTokenMs: 5072,
-      generationMs: 511,
-      tokensPerSecond: 298 / 0.511,
-      isEstimatedSpeed: false,
+      generationMs: null,
+      tokensPerSecond: 298 / 5.583,
+      isEstimatedSpeed: true,
       model: 'gemini-hydrogen-high'
     },
     {
@@ -300,10 +367,10 @@ test('database and panel cache retain exact, estimated, and N/A speed boundaries
     { provider: 'codex', sessionId: 'codex-session' }
   ]);
   assert.equal(stored.length, 3);
-  const storedExact = stored.find(record => record.provider === 'antigravity');
-  assert.equal(storedExact.tokensPerSecond, 298 / 0.511);
-  assert.equal(storedExact.generationMs, 511);
-  assert.equal(storedExact.isEstimatedSpeed, false);
+  const storedEstimated = stored.find(record => record.provider === 'antigravity');
+  assert.equal(storedEstimated.tokensPerSecond, 298 / 5.583);
+  assert.equal(storedEstimated.generationMs, null);
+  assert.equal(storedEstimated.isEstimatedSpeed, true);
   assert.equal(stored.find(record => record.id === 'codex_session:1').isEstimatedSpeed, true);
   assert.equal(stored.find(record => record.id === 'codex_session:2').tokensPerSecond, null);
 
@@ -319,11 +386,124 @@ test('database and panel cache retain exact, estimated, and N/A speed boundaries
   };
   const cache = createChannelCache(panels, { now: () => now });
   const cached = cache.set('channel-1', stored, { display: true }).records;
-  const cachedExact = cached.find(record => record.provider === 'antigravity');
-  assert.equal(cachedExact.dataSource, 'session_log');
-  assert.equal(cachedExact.tokensPerSecond, 298 / 0.511);
-  assert.equal(cachedExact.generationMs, 511);
-  assert.equal(cachedExact.isEstimatedSpeed, undefined);
+  const cachedEstimated = cached.find(record => record.provider === 'antigravity');
+  assert.equal(cachedEstimated.dataSource, 'session_log');
+  assert.equal(cachedEstimated.tokensPerSecond, 298 / 5.583);
+  assert.equal(cachedEstimated.generationMs, undefined);
+  assert.equal(cachedEstimated.isEstimatedSpeed, true);
   assert.equal(cached.find(record => record.provider === 'codex' && record.tokensPerSecond > 0).isEstimatedSpeed, true);
   assert.equal(formatSpeedDisplay(cached.find(record => record.provider === 'codex' && record.tokensPerSecond === undefined)), '—');
+});
+
+test('database merge refreshes legacy exact session speeds while keeping proxy exact speeds preferred', async t => {
+  const directory = await temporaryDirectory(t);
+  const owner = randomUUID(), deviceGuid = randomUUID(), remoteGuid = randomUUID();
+  const now = Date.UTC(2026, 11, 21, 4, 0, 0);
+  const database = openPluginDatabase(directory, { owner, deviceGuid, timeZone: 'UTC', now: () => now });
+  t.after(() => database.close());
+  database.register(deviceGuid, process.platform, 'UTC');
+  database.register(remoteGuid, process.platform, 'UTC');
+
+  const base = {
+    provider: 'antigravity',
+    sessionId: 'agy-session',
+    cwd: '/repo',
+    freshInputTokens: 100,
+    cacheReadTokens: 200,
+    cacheCreationTokens: 0,
+    cacheHitRate: 0.9,
+    outputTokens: 298,
+    durationMs: 5583,
+    firstTokenMs: 5072,
+    model: 'gemini-hydrogen-high'
+  };
+  const legacyExact = {
+    ...base,
+    id: 'antigravity_session:99',
+    completedAt: now - 1000,
+    createdAtSec: Math.floor((now - 1000) / 1000),
+    dataSource: 'antigravity_session',
+    generationMs: 511,
+    tokensPerSecond: 298 / 0.511,
+    isEstimatedSpeed: false
+  };
+  const estimated = {
+    ...legacyExact,
+    generationMs: null,
+    tokensPerSecond: 298 / 5.583,
+    isEstimatedSpeed: true
+  };
+  const remoteView = database.view(remoteGuid);
+  remoteView.commitSource('legacy-source', 'stamp-old', [legacyExact], now);
+  const prefix = remoteGuid + '\x1f';
+  const rawId = prefix + JSON.stringify(['antigravity', 'agy-session', legacyExact.id]);
+  const metadata = { platform: process.platform, timeZone: 'UTC', publishedAt: now };
+  const row = record => [rawId, '2026-12-21', record.completedAt, JSON.stringify(record)];
+
+  assert.equal(database.mergeDeviceDetails(remoteGuid, [row(estimated)], metadata, database.generation).applied, 1);
+  let stored = remoteView.channelDetails('/repo', [{ provider: 'antigravity', sessionId: 'agy-session' }])
+    .find(record => record.id === legacyExact.id);
+  assert.equal(stored.tokensPerSecond, 298 / 5.583);
+  assert.equal(stored.generationMs, null);
+  assert.equal(stored.isEstimatedSpeed, true);
+
+  assert.equal(database.mergeDeviceDetails(remoteGuid, [row(legacyExact)], metadata, database.generation).applied, 0);
+  stored = remoteView.channelDetails('/repo', [{ provider: 'antigravity', sessionId: 'agy-session' }])
+    .find(record => record.id === legacyExact.id);
+  assert.equal(stored.tokensPerSecond, 298 / 5.583);
+  assert.equal(stored.isEstimatedSpeed, true);
+
+  const proxyExact = {
+    ...base,
+    id: 'proxy:request-1',
+    completedAt: now - 2000,
+    createdAtSec: Math.floor((now - 2000) / 1000),
+    dataSource: 'proxy',
+    generationMs: 511,
+    tokensPerSecond: 298 / 0.511,
+    isEstimatedSpeed: false
+  };
+  const sessionEstimate = {
+    ...proxyExact,
+    dataSource: 'antigravity_session',
+    generationMs: null,
+    tokensPerSecond: 298 / 5.583,
+    isEstimatedSpeed: true
+  };
+  remoteView.commitSource('proxy-source', 'stamp-proxy', [proxyExact], now);
+  const proxyRawId = prefix + JSON.stringify(['antigravity', 'agy-session', proxyExact.id]);
+  const proxyRow = record => [proxyRawId, '2026-12-21', record.completedAt, JSON.stringify(record)];
+  assert.equal(database.mergeDeviceDetails(remoteGuid, [proxyRow(sessionEstimate)], metadata, database.generation).applied, 0);
+  stored = remoteView.channelDetails('/repo', [{ provider: 'antigravity', sessionId: 'agy-session' }])
+    .find(record => record.id === proxyExact.id);
+  assert.equal(stored.dataSource, 'proxy');
+  assert.equal(stored.tokensPerSecond, 298 / 0.511);
+  assert.equal(stored.isEstimatedSpeed, false);
+
+  const sessionEstimated = {
+    ...base,
+    id: 'antigravity_session:100',
+    completedAt: now - 3000,
+    createdAtSec: Math.floor((now - 3000) / 1000),
+    dataSource: 'antigravity_session',
+    generationMs: null,
+    tokensPerSecond: 298 / 5.583,
+    isEstimatedSpeed: true
+  };
+  const proxyReplacement = {
+    ...sessionEstimated,
+    dataSource: 'proxy',
+    generationMs: 511,
+    tokensPerSecond: 298 / 0.511,
+    isEstimatedSpeed: false
+  };
+  remoteView.commitSource('session-estimate-source', 'stamp-estimate', [sessionEstimated], now);
+  const sessionRawId = prefix + JSON.stringify(['antigravity', 'agy-session', sessionEstimated.id]);
+  const sessionRow = record => [sessionRawId, '2026-12-21', record.completedAt, JSON.stringify(record)];
+  assert.equal(database.mergeDeviceDetails(remoteGuid, [sessionRow(proxyReplacement)], metadata, database.generation).applied, 1);
+  stored = remoteView.channelDetails('/repo', [{ provider: 'antigravity', sessionId: 'agy-session' }])
+    .find(record => record.id === sessionEstimated.id);
+  assert.equal(stored.dataSource, 'proxy');
+  assert.equal(stored.tokensPerSecond, 298 / 0.511);
+  assert.equal(stored.isEstimatedSpeed, false);
 });
