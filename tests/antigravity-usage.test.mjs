@@ -88,6 +88,43 @@ async function writeNativeStore(brain, sessionId, { createdMs, firstTokenMs, str
   }
 }
 
+async function writeNativeStoreEntries(brain, sessionId, entries) {
+  const directory = path.join(path.dirname(brain), 'conversations');
+  await mkdir(directory, { recursive: true });
+  const database = new DatabaseSync(path.join(directory, `${sessionId}.db`));
+  try {
+    database.exec(`
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, metadata BLOB);
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+      CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB);
+    `);
+    const insertStep = database.prepare('INSERT INTO steps (idx, step_type, metadata) VALUES (?, ?, ?)');
+    const insertGeneration = database.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)');
+    for (const entry of entries) {
+      const generationIndex = entry.generationIndex ?? entry.step;
+      const source = Buffer.concat([
+        fieldVarint(2, 1),
+        ...(generationIndex ? [fieldVarint(3, generationIndex)] : [])
+      ]);
+      const stepMetadata = Buffer.concat([
+        fieldBytes(1, timeMessage(entry.createdMs)),
+        fieldBytes(20, source)
+      ]);
+      insertStep.run(entry.step, 15, stepMetadata);
+      const response = Buffer.concat([
+        fieldBytes(21, Buffer.from(entry.model ?? 'Gemini Hydrogen (High)')),
+        fieldBytes(11, timeMessage(entry.firstTokenMs)),
+        fieldBytes(12, timeMessage(entry.streamMs))
+      ]);
+      insertGeneration.run(generationIndex, fieldBytes(1, response));
+    }
+    database.prepare('INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)')
+      .run('main', fieldBytes(1, fieldBytes(1, Buffer.from('/tmp/Maritime'))));
+  } finally {
+    database.close();
+  }
+}
+
 test('discovers CLI and Orca AGY roots and picks up new instances on later scans', async t => {
   const home = await temporaryDirectory(t);
   const cliBrain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
@@ -160,6 +197,9 @@ test('parses native Antigravity timing and counts a mirrored conversation once',
   assert.equal(records[0].outputTokens, 50);
   assert.equal(records[0].durationMs, 1000);
   assert.equal(records[0].firstTokenMs, 300);
+  assert.equal(records[0].generationMs, 700);
+  assert.equal(records[0].tokensPerSecond, 50 / 0.7);
+  assert.equal(records[0].isEstimatedSpeed, false);
   assert.equal(records[0].completedAt, createdMs + 1000);
   assert.equal(records[0].cwd, '/tmp/Maritime');
   assert.equal(records[0].dataSource, 'antigravity_session');
@@ -172,4 +212,77 @@ test('parses native Antigravity timing and counts a mirrored conversation once',
   assert.equal(secondRecords[0].sessionId, 'second-session');
   assert.equal(secondRecords[0].freshInputTokens, 40);
   assert.equal(secondRecords[0].outputTokens, 12);
+  assert.equal(secondRecords[0].durationMs, null);
+  assert.equal(secondRecords[0].firstTokenMs, null);
+  assert.equal(secondRecords[0].tokensPerSecond, null);
+});
+
+test('same Antigravity conversation computes exact native speeds and keeps missing timing or output N/A', async t => {
+  const home = await temporaryDirectory(t);
+  const brain = path.join(home, 'Library', 'Application Support', 'orca', 'agy-sessions', 'mixed-instance', 'brain');
+  const sessionId = 'mixed-session';
+  const base = Date.UTC(2026, 11, 21, 3, 25, 0);
+  const specs = [
+    { step: 84, output: 680, firstTokenMs: 4952, streamMs: 2183 },
+    { step: 88, output: 107, firstTokenMs: 5799, streamMs: 320 },
+    { step: 90, output: 179, firstTokenMs: 5525, streamMs: 666 },
+    { step: 93, output: 114, firstTokenMs: 4750, streamMs: 188 },
+    { step: 95, output: 173, firstTokenMs: 4779, streamMs: 737 },
+    { step: 99, output: 298, firstTokenMs: 5072, streamMs: 511 },
+    { step: 101, output: 150 },
+    { step: 103, output: 0, firstTokenMs: 1000, streamMs: 500 }
+  ].map((spec, index) => ({ ...spec, createdMs: base + (index + 1) * 10_000 }));
+
+  await writeTranscript(brain, sessionId, [
+    {
+      step_index: 0,
+      type: 'USER_INPUT',
+      created_at: new Date(base).toISOString(),
+      content: '<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini Hydrogen (High).'
+    },
+    ...specs.map((spec, index) => ({
+      step_index: spec.step,
+      type: 'PLANNER_RESPONSE',
+      created_at: new Date(spec.createdMs).toISOString(),
+      input_tokens: 100 + index,
+      output_tokens: spec.output,
+      cache_read_tokens: 200
+    }))
+  ]);
+  await writeNativeStoreEntries(brain, sessionId,
+    specs.filter(spec => spec.firstTokenMs !== undefined));
+
+  const units = await discoverUsageUnits(0, {
+    roots: { antigravity: [brain] },
+    includeDefaults: false,
+    providers: ['antigravity']
+  });
+  assert.equal(units.length, 1);
+  const { records } = await units[0].read();
+  assert.equal(records.length, specs.length);
+  const byStep = new Map(records.map(record => [Number(record.rawId), record]));
+
+  for (const spec of specs.filter(item => item.output > 0 && item.firstTokenMs !== undefined)) {
+    const record = byStep.get(spec.step);
+    assert.equal(record.durationMs, spec.firstTokenMs + spec.streamMs);
+    assert.equal(record.firstTokenMs, spec.firstTokenMs);
+    assert.equal(record.generationMs, spec.streamMs);
+    assert.equal(record.tokensPerSecond, spec.output / (spec.streamMs / 1000));
+    assert.equal(record.isEstimatedSpeed, false);
+    assert.equal(record.model, 'gemini-hydrogen-high');
+  }
+
+  const missingTiming = byStep.get(101);
+  assert.equal(missingTiming.outputTokens, 150);
+  assert.equal(missingTiming.durationMs, null);
+  assert.equal(missingTiming.firstTokenMs, null);
+  assert.equal(missingTiming.tokensPerSecond, null);
+  assert.equal(missingTiming.model, 'gemini-hydrogen-high');
+
+  const missingOutput = byStep.get(103);
+  assert.equal(missingOutput.outputTokens, 0);
+  assert.equal(missingOutput.durationMs, 1500);
+  assert.equal(missingOutput.firstTokenMs, 1000);
+  assert.equal(missingOutput.generationMs, 500);
+  assert.equal(missingOutput.tokensPerSecond, null);
 });

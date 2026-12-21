@@ -55,6 +55,7 @@ After a reset, the summary includes **up to 100 of the channel’s most recent r
 
 - **Total time** adds up individual request durations. Parallel requests count separately, so the total can exceed elapsed time.
 - **Average speed and cache hit rate** each use requests that report that metric. A 0% hit rate counts. Hover over a speed to see how it was measured or estimated.
+- **Speed boundaries** — A request needs positive output tokens and timing to show a speed. Exact first-token and generation timings (such as Antigravity native and proxy data) use the post-TTFT generation window; log-derived timings use an estimate over request duration. Missing output tokens or timing stay `—`, and the channel average uses the same per-request speeds shown on cards.
 - **Request cards** show the tool, model, timestamp, output tokens, speed, duration, and cache hit rate. Time to first token and proxy or subagent badges appear when available. New cards light up with a border sweep and a burst of stars.
 - Click the title or star icon to open the GitHub repository.
 

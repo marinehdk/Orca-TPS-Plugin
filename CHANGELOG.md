@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Show per-request speeds whenever output tokens and timing are available instead of hiding short responses behind minimum token-count thresholds. Antigravity native millisecond timings now use exact post-TTFT generation speed; Codex and other log-derived responses keep clearly marked estimates. Requests with no output tokens or no usable timing remain `—`.
+- Keep channel average TPS and request-card speeds on the same per-request values and valid-sample filter.
+
 ## [1.7.3] - 2026-12-14
 
 ### Fixed

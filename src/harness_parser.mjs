@@ -968,7 +968,7 @@ async function readHermesSource(root, cutoffMs) {
     root, files: selected.map(entry => entry.file),
     bytes: totalBytes,
     mtimeMs: Math.max(...selected.map(entry => entry.metadata.mtimeMs)),
-    stamp: selected.map(entry => `${path.basename(entry.file)}:${hermesFileStamp(entry.metadata)}`).join('|')
+    stamp: selected.map(entry => `${path.basename(entry.file)}:${hermesFileStamp(entry.metadata)}`).join('|') + '|speed1'
   };
 }
 
@@ -1578,7 +1578,7 @@ async function fileUsageUnit(provider, file, onUnavailable, excludeOhMyPi = fals
   }
   const stamp = [
     identity(file.path), file.size, file.mtimeMs,
-    ...(provider === 'codex' ? ['subagent1'] : ['meta2']),
+    ...(provider === 'codex' ? ['subagent-speed1'] : ['meta-speed1']),
     ...subagents.map(item => `${item.size}:${item.mtimeMs}`)
   ].join(':');
   return {
@@ -1670,7 +1670,7 @@ async function openCodeUsageUnits(dbPath, cutoffMs, onUnavailable) {
         const count = Number(row.n);
         units.push({
           key: identity(`${provider}|${dbPath}|${row.id}`),
-          stamp: `${row.time_updated}:${count}`,
+          stamp: `${row.time_updated}:${count}:speed1`,
           bytes: count * 1024,
           mtimeMs: Number(row.time_updated) || 0,
           read: () => readOpenCodeSession(dbPath, v2, row.id, row.directory)
@@ -1697,7 +1697,7 @@ async function antigravityUsageUnits(brainRoot, cutoffMs, onUnavailable) {
     units.push({
       key: identity(`antigravity|${transcript}`),
       sessionId: entry.name,
-      stamp: `${metadata.size}:${metadata.mtimeMs}:${await antigravityNativeStamp(transcript)}:v2`,
+      stamp: `${metadata.size}:${metadata.mtimeMs}:${await antigravityNativeStamp(transcript)}:v3`,
       bytes: metadata.size,
       mtimeMs: metadata.mtimeMs,
       read: () => readAntigravityUsage(transcript, entry.name)
@@ -1776,12 +1776,10 @@ export async function discoverUsageUnits(cutoffMs, options = {}) {
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const millisecondTimestamp = value => epochMilliseconds(value, 'milliseconds');
 
-export const SPEED_MIN_OUTPUT_TOKENS = 100;
-export const SPEED_MIN_GENERATION_MS = 100;
-export const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS = 200;
-export const SPEED_ESTIMATE_MIN_DURATION_MS = 1000;
-const HERMES_MIN_OUTPUT_TOKENS = 20;
-const HERMES_MIN_DURATION_MS = 300;
+export const SPEED_MIN_OUTPUT_TOKENS = 1;
+export const SPEED_MIN_GENERATION_MS = 1;
+export const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS = 1;
+export const SPEED_ESTIMATE_MIN_DURATION_MS = 1;
 export const MIN_PLAUSIBLE_LATENCY_MS = 100;
 export const MAX_PLAUSIBLE_LATENCY_MS = 60 * 60 * 1000;
 export const SESSION_PROXY_DEDUP_WINDOW_SECONDS = 600;
@@ -1809,12 +1807,15 @@ export function isSessionLogSource(dataSource) {
   return typeof dataSource === 'string' && dataSource.length > 0 && dataSource !== 'proxy';
 }
 
-export function computeSpeedMetrics({ outputTokens, durationMs, firstTokenMs = null, dataSource = 'session_log' }) {
+export function computeSpeedMetrics({
+  outputTokens, durationMs, firstTokenMs = null, dataSource = 'session_log',
+  exactTiming = !isSessionLogSource(dataSource)
+}) {
   const output = count(outputTokens);
   const latency = count(durationMs);
   const firstToken = count(firstTokenMs);
-  if (!isSessionLogSource(dataSource)) {
-    const generationMs = latency !== null && firstToken !== null && latency > firstToken ? latency - firstToken : null;
+  const generationMs = latency !== null && firstToken !== null && latency > firstToken ? latency - firstToken : null;
+  if (exactTiming) {
     if (output !== null && output >= SPEED_MIN_OUTPUT_TOKENS && generationMs !== null && generationMs >= SPEED_MIN_GENERATION_MS) {
       const tps = output / (generationMs / 1000);
       if (Number.isFinite(tps) && tps > 0) {
@@ -1823,9 +1824,8 @@ export function computeSpeedMetrics({ outputTokens, durationMs, firstTokenMs = n
     }
     return { tokensPerSecond: null, isEstimatedSpeed: false, generationMs };
   }
-  const minimumOutput = dataSource === 'hermes_log' ? HERMES_MIN_OUTPUT_TOKENS : SPEED_ESTIMATE_MIN_OUTPUT_TOKENS;
-  const minimumDuration = dataSource === 'hermes_log' ? HERMES_MIN_DURATION_MS : SPEED_ESTIMATE_MIN_DURATION_MS;
-  if (output !== null && output >= minimumOutput && latency !== null && latency >= minimumDuration) {
+  if (output !== null && output >= SPEED_ESTIMATE_MIN_OUTPUT_TOKENS &&
+      latency !== null && latency >= SPEED_ESTIMATE_MIN_DURATION_MS) {
     const tps = output / (latency / 1000);
     if (Number.isFinite(tps) && tps > 0) {
       return { tokensPerSecond: tps, isEstimatedSpeed: true, generationMs: null };
@@ -1853,7 +1853,7 @@ function computeCacheHitRate(inputTokens, cacheReadTokens, cacheCreationTokens, 
 function buildRecord({
   id, rawId = null, completedAt, createdAtSec = null, dataSource,
   inputTokens = 0, cacheReadTokens = 0, cacheCreationTokens = 0, cacheInclusive = false,
-  outputTokens, durationMs, firstTokenMs = null, model = null, isSubagent = false
+  outputTokens, durationMs, firstTokenMs = null, model = null, isSubagent = false, exactTiming
 }) {
   if (!Number.isFinite(completedAt)) return null;
   const inTok = count(inputTokens) ?? 0;
@@ -1865,7 +1865,10 @@ function buildRecord({
   const validDuration = latency !== null && latency > 0 ? latency : null;
   const validFirstToken = validDuration !== null && count(firstTokenMs) !== null && firstTokenMs > 0 && firstTokenMs <= validDuration
     ? count(firstTokenMs) : null;
-  const speed = computeSpeedMetrics({ outputTokens: outTok, durationMs: validDuration, firstTokenMs: validFirstToken, dataSource });
+  const speed = computeSpeedMetrics({
+    outputTokens: outTok, durationMs: validDuration, firstTokenMs: validFirstToken, dataSource,
+    ...(exactTiming === undefined ? {} : { exactTiming })
+  });
   const cacheHitRate = computeCacheHitRate(inTok, readTok, writeTok, cacheInclusive);
   const sec = Number.isFinite(createdAtSec) ? Math.floor(createdAtSec) : Math.floor(completedAt / 1000);
   const cleanModel = shortText(model);
@@ -2640,6 +2643,7 @@ function createAntigravityParser({ limit = 100 } = {}) {
     // Model priority: the generation's own display name, then the latest selection, then the bare family name.
     const model = timing?.model ?? step.selectedModel ?? timing?.baseModel ?? null;
     const hasLatency = timing?.latencyMs != null;
+    const exactTiming = hasLatency && timing.firstTokenMs > 0 && timing.latencyMs > timing.firstTokenMs;
     return buildRecord({
       id: `antigravity_session:${stepIndex}`,
       rawId: String(stepIndex),
@@ -2653,7 +2657,8 @@ function createAntigravityParser({ limit = 100 } = {}) {
       outputTokens: step.outputTokens ?? 0,
       durationMs: hasLatency ? timing.latencyMs : null,
       firstTokenMs: timing?.firstTokenMs ?? null,
-      model
+      model,
+      exactTiming
     });
   }
   return {

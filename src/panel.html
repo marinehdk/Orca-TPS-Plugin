@@ -2842,19 +2842,14 @@
           }
           return ttft ? t('estimated-speed-first-token', number(tps, 1), dur, ttft) : t('estimated-speed-duration', number(tps, 1), dur);
         }
-        const output = record?.outputTokens, below = limit => numeric(output) && output < limit;
+        const output = record?.outputTokens;
         if (record?.dataSource === 'proxy') {
           if (!positive(record.firstTokenMs)) return t('missing-first-token-speed');
-          return below(100) ? t('proxy-output-threshold', outputCount(output)) : t('proxy-duration-threshold');
+          return !positive(output) ? t('output-unknown') : t('unknown-speed');
         }
         if (isSessionLog(record)) {
           if (!positive(record?.durationMs)) return t('missing-request-duration');
-          if (record.dataSource === 'hermes_log') {
-            if (below(20)) return t('hermes-output-threshold');
-            return t(record.durationMs < 300 ? 'hermes-duration-threshold' : 'unknown-speed');
-          }
-          if (below(200)) return t('log-output-threshold', outputCount(output));
-          if (record.durationMs < 1000) return t('log-duration-threshold', number(record.durationMs));
+          if (!positive(output)) return t('output-unknown');
         }
         return t('unknown-speed');
       }
